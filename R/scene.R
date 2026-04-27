@@ -1,16 +1,34 @@
 #' Build a scene
 #'
 #' A scene is a flat list of draw operations rendered in order onto a canvas
-#' of the given size. Compound widgets like [button()] return a list of ops
-#' rather than one op; the scene flattens those out.
+#' of the given size. Compound widgets like [button()] and layout
+#' primitives like [column()] return lists of ops rather than one op; the
+#' scene flattens those out. Any "hit" ops emitted by [button()] are
+#' stripped from the wire scene and used to register click hit zones in
+#' the package env.
 #'
-#' @param ... draw operations or compound widgets
+#' @param ... draw operations, compound widgets, or layouts
 #' @param width,height canvas size in logical pixels
 #'
 #' @return A `flitR_scene` object suitable for [render()] or [show()].
 #' @export
 scene <- function(..., width = 800, height = 600) {
   ops <- flatten_ops(list(...))
+
+  # Pull hit ops out and register them with the click dispatcher. They
+  # carry on_click closures, which can't survive JSON serialization.
+  hits <- Filter(function(o) identical(o$op, "hit"), ops)
+  if (length(hits) > 0L) {
+    if (is.null(.flitR_env$widgets)) .flitR_env$widgets <- list()
+    for (h in hits) {
+      .flitR_env$widgets[[h$id]] <- list(
+        id = h$id, x = h$x, y = h$y, w = h$w, h = h$h,
+        on_click = h$on_click
+      )
+    }
+  }
+  ops <- Filter(function(o) !identical(o$op, "hit"), ops)
+
   structure(
     list(width = as.numeric(width),
          height = as.numeric(height),

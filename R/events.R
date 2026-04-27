@@ -3,9 +3,12 @@
 
 #' Interactive button widget
 #'
-#' Returns a list of draw ops describing a labeled rectangle, and registers
-#' an `on_click` callback keyed by `id`. When [run()] dispatches a click
-#' inside the button's rect it calls the registered handler.
+#' Returns a list of three ops: a background rect, a label text, and a
+#' "hit" record that carries the `on_click` closure with its rect. The
+#' hit op is translated by layout primitives like rect/text, so a button
+#' wrapped in [column()] or [padding()] still hit-tests in the right
+#' place. [scene()] strips hit ops out of the wire scene at the end and
+#' registers them with the dispatcher.
 #'
 #' @param id stable string identifying this button
 #' @param x,y top-left corner of the button rect
@@ -14,23 +17,24 @@
 #' @param on_click function called with no arguments on each click
 #' @param bg,color rect color and label color
 #'
-#' @return A list of draw ops.
+#' @return A list of draw ops including the hit record.
 #' @export
 button <- function(id, x, y, w, h, label,
                     on_click = NULL,
                     bg = "#dddddd", color = "#000000") {
+  out <- list(
+    rect(x, y, w, h, bg),
+    text(x + 12, y + 10, label, color = color)
+  )
   if (!is.null(on_click)) {
-    .flitR_env$widgets[[id]] <- list(
-      id = id,
+    out[[length(out) + 1L]] <- list(
+      op = "hit", id = as.character(id)[1L],
       x = as.numeric(x), y = as.numeric(y),
       w = as.numeric(w), h = as.numeric(h),
       on_click = on_click
     )
   }
-  list(
-    rect(x, y, w, h, bg),
-    text(x + 12, y + 10, label, color = color)
-  )
+  out
 }
 
 #' Run the flitR event loop
