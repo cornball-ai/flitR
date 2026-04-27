@@ -1,0 +1,53 @@
+#!/bin/sh
+# flitR configure: build the Flutter Engine + Dart shim + C++ embedder and
+# stage the runtime artifacts into inst/ so R CMD INSTALL picks them up.
+# Run automatically by R CMD INSTALL on a source tree; safe to invoke by
+# hand during development.
+
+set -eu
+
+REPO_ROOT="$(cd "$(dirname "$0")" && pwd)"
+
+if [ -z "${FLITR_FLUTTER_SDK:-}" ]; then
+  FLITR_FLUTTER_SDK="${HOME}/.local/share/flitR-tools/flutter"
+fi
+export FLITR_FLUTTER_SDK
+
+if [ ! -x "${FLITR_FLUTTER_SDK}/bin/dart" ]; then
+  cat >&2 <<EOF
+flitR configure: Flutter SDK not found at ${FLITR_FLUTTER_SDK}
+Install Flutter 3.41.7 there, or set FLITR_FLUTTER_SDK to its path.
+EOF
+  exit 1
+fi
+
+if ! command -v cmake >/dev/null 2>&1; then
+  echo "flitR configure: cmake is required" >&2
+  exit 1
+fi
+
+echo "flitR configure: fetching Flutter Engine prebuilt..."
+"${REPO_ROOT}/tools/fetch_engine.sh"
+
+echo "flitR configure: compiling Dart shim..."
+"${REPO_ROOT}/tools/build_shim.sh"
+
+echo "flitR configure: building C++ embedder..."
+cmake -B "${REPO_ROOT}/embedder/build" -S "${REPO_ROOT}/embedder" >/dev/null
+cmake --build "${REPO_ROOT}/embedder/build" -j >/dev/null
+
+echo "flitR configure: staging runtime artifacts into inst/..."
+INST_BIN="${REPO_ROOT}/inst/bin"
+INST_ASSETS="${REPO_ROOT}/inst/assets"
+mkdir -p "${INST_BIN}" "${INST_ASSETS}"
+
+cp "${REPO_ROOT}/embedder/build/flitR_window" "${INST_BIN}/"
+cp "${REPO_ROOT}/embedder/build/flitR_spike"  "${INST_BIN}/"
+cp "${REPO_ROOT}/third_party/flutter_engine/libflutter_engine.so" "${INST_BIN}/"
+cp "${REPO_ROOT}/shim/build/kernel_blob.bin"  "${INST_ASSETS}/"
+cp "${FLITR_FLUTTER_SDK}/bin/cache/artifacts/engine/linux-x64/icudtl.dat" \
+   "${INST_ASSETS}/"
+
+chmod +x "${INST_BIN}/flitR_window" "${INST_BIN}/flitR_spike"
+
+echo "flitR configure: done."

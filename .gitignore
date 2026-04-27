@@ -21,3 +21,7 @@ embedder/build/
 
 # Spike output
 spike_output/
+
+# Configure-staged runtime artifacts (regenerated from sources)
+inst/bin/
+inst/assets/

@@ -32,14 +32,29 @@ render <- function(scene, output = tempfile(fileext = ".png")) {
   invisible(output)
 }
 
-# Resolves the three on-disk artifacts the embedder needs. Honors environment
-# overrides; otherwise falls back to the dev-tree layout produced by
-# tools/run_spike.sh.
+# Resolves the three on-disk artifacts the embedder needs.
+# Lookup order: env-var override -> installed package (inst/bin, inst/assets)
+# -> dev-tree fallback (./embedder/build, ./shim/build, ~/flitR/...).
 engine_paths <- function() {
   bin <- Sys.getenv("FLITR_BINARY", "")
   assets <- Sys.getenv("FLITR_ASSETS", "")
   icu <- Sys.getenv("FLITR_ICU", "")
 
+  # Installed package (system.file returns "" when not loadable).
+  if (!nzchar(bin)) {
+    p <- system.file("bin", "flitR_spike", package = "flitR")
+    if (nzchar(p)) bin <- p
+  }
+  if (!nzchar(assets)) {
+    p <- system.file("assets", package = "flitR")
+    if (nzchar(p)) assets <- p
+  }
+  if (!nzchar(icu)) {
+    p <- system.file("assets", "icudtl.dat", package = "flitR")
+    if (nzchar(p)) icu <- p
+  }
+
+  # Dev tree fallbacks.
   if (!nzchar(bin)) {
     bin <- find_first(c(
       file.path(getwd(), "embedder", "build", "flitR_spike"),
@@ -64,7 +79,7 @@ engine_paths <- function() {
     p <- get(if (nm == "binary") "bin" else nm)
     if (!nzchar(p) || !file.exists(p)) {
       stop(sprintf(
-        "flitR %s not found at %s. Run tools/run_spike.sh or set FLITR_%s.",
+        "flitR %s not found at %s. Run ./configure or set FLITR_%s.",
         nm, p, toupper(nm)), call. = FALSE)
     }
   }
