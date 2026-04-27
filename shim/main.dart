@@ -116,12 +116,14 @@ void _runOp(ui.Canvas canvas, Map<String, dynamic> op) {
       );
       break;
     case 'text':
+      final String txt = (op['text'] as String?) ?? '';
+      final double size = (op['size'] as num?)?.toDouble() ?? 14.0;
       final ui.ParagraphBuilder pb = ui.ParagraphBuilder(ui.ParagraphStyle(
         textAlign: ui.TextAlign.left,
-        fontSize: (op['size'] as num?)?.toDouble() ?? 14.0,
+        fontSize: size,
       ));
       pb.pushStyle(ui.TextStyle(color: _color(op['color'])));
-      pb.addText((op['text'] as String?) ?? '');
+      pb.addText(txt);
       final ui.Paragraph paragraph = pb.build();
       paragraph.layout(ui.ParagraphConstraints(width: 1e9));
       canvas.drawParagraph(
@@ -131,10 +133,30 @@ void _runOp(ui.Canvas canvas, Map<String, dynamic> op) {
           (op['y'] as num).toDouble(),
         ),
       );
+      _sendMeasurement(txt, size,
+          paragraph.longestLine, paragraph.height);
+      paragraph.dispose();
       break;
     default:
       break;
   }
+}
+
+// Sends a single text measurement back to the host. Fire-and-forget;
+// the host caches results and uses them on the next rebuild.
+void _sendMeasurement(String text, double size, double width, double height) {
+  final String escaped = text
+      .replaceAll('\\', '\\\\')
+      .replaceAll('"', '\\"')
+      .replaceAll('\n', '\\n');
+  final String json =
+      '{"text":"${escaped}","size":${size},'
+      '"width":${width.toStringAsFixed(2)},'
+      '"height":${height.toStringAsFixed(2)}}';
+  final ByteData data = ByteData.sublistView(
+      Uint8List.fromList(utf8.encode(json)));
+  ui.PlatformDispatcher.instance.sendPlatformMessage(
+      'flitR/measurements', data, null);
 }
 
 ui.Color _color(dynamic raw) {

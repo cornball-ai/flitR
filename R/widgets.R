@@ -69,9 +69,10 @@ input <- function(id, x, y, w, h, value = "",
          size = 14, color = shown_color)
   )
   if (is_focused) {
-    # rough cursor at end of the text
-    cursor_x <- x + 8 + nchar(value) * 14 * 0.55
-    out[[length(out) + 1L]] <- rect(cursor_x, y + 6, 1.5, h - 12, color)
+    m <- text_measurement(list(text = value, size = 14))
+    cursor_dx <- if (!is.null(m)) m$width else nchar(value) * 14 * 0.55
+    out[[length(out) + 1L]] <- rect(x + 8 + cursor_dx, y + 6, 1.5,
+                                     h - 12, color)
   }
   if (!is.null(on_change)) {
     out[[length(out) + 1L]] <- list(

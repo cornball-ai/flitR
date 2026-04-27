@@ -107,15 +107,23 @@ op_x_min <- function(op) if (is.null(op$x)) 0 else op$x
 op_y_min <- function(op) if (is.null(op$y)) 0 else op$y
 
 op_x_max <- function(op) {
-  if (op$op == "rect" || op$op == "hit") op$x + op$w
-  else if (op$op == "text") op$x + nchar(op$text) * (op_size(op)) * 0.55
-  else op$x %||% 0
+  if (op$op == "rect" || op$op == "hit") return(op$x + op$w)
+  if (op$op == "text") {
+    m <- text_measurement(op)
+    w <- if (!is.null(m)) m$width else nchar(op$text) * op_size(op) * 0.55
+    return(op$x + w)
+  }
+  op$x %||% 0
 }
 
 op_y_max <- function(op) {
-  if (op$op == "rect" || op$op == "hit") op$y + op$h
-  else if (op$op == "text") op$y + op_size(op) * 1.4
-  else op$y %||% 0
+  if (op$op == "rect" || op$op == "hit") return(op$y + op$h)
+  if (op$op == "text") {
+    m <- text_measurement(op)
+    h <- if (!is.null(m)) m$height else op_size(op) * 1.4
+    return(op$y + h)
+  }
+  op$y %||% 0
 }
 
 op_size <- function(op) if (is.null(op$size)) 14 else op$size

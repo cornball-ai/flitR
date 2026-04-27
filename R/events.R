@@ -110,6 +110,7 @@ handle_event_json <- function(json) {
     mouse_down = call_handler("mouse_down", evt$button, evt$x, evt$y, evt$mods),
     mouse_up = call_handler("mouse_up", evt$button, evt$x, evt$y, evt$mods),
     close = call_handler("close"),
+    measurement = cache_measurement(evt$text, evt$size, evt$width, evt$height),
     NULL
   )
   invisible(NULL)

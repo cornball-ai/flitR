@@ -174,6 +174,33 @@ void OnWindowClose(GLFWwindow* window) {
   SendToClient(w, "{\"kind\":\"close\"}");
 }
 
+// Forwards platform messages from Dart back to R. The shim sends one
+// per measured text op on the "flitR/measurements" channel; we re-tag
+// it as a kind="measurement" event so the host parser can route it
+// like any other event.
+//
+// NOTE: with default task runners and the current 3.41 engine, this
+// callback isn't firing -- Dart's PlatformDispatcher.sendPlatformMessage
+// queues but doesn't dispatch to the embedder. The cache infrastructure
+// in R is ready; once the engine-side path is sorted (likely via
+// custom task runners), measurements will start flowing through.
+void OnPlatformMessage(const FlutterPlatformMessage* msg, void* user_data) {
+  auto* w = static_cast<WindowState*>(user_data);
+  if (msg == nullptr || msg->channel == nullptr) return;
+  if (std::strcmp(msg->channel, "flitR/measurements") == 0 &&
+      msg->message_size >= 2 && msg->message[0] == '{') {
+    std::string body(reinterpret_cast<const char*>(msg->message),
+                      msg->message_size);
+    std::string out = "{\"kind\":\"measurement\",";
+    out.append(body, 1, std::string::npos);
+    SendToClient(w, out);
+  }
+  if (msg->response_handle != nullptr) {
+    FlutterEngineSendPlatformMessageResponse(w->engine, msg->response_handle,
+                                              nullptr, 0);
+  }
+}
+
 void OnGlfwError(int code, const char* description) {
   std::fprintf(stderr, "GLFW error %d: %s\n", code, description);
 }
@@ -312,6 +339,7 @@ int main(int argc, char** argv) {
   args.struct_size = sizeof(FlutterProjectArgs);
   args.assets_path = assets_path.c_str();
   args.icu_data_path = icu_data_path.c_str();
+  args.platform_message_callback = OnPlatformMessage;
 
   FlutterEngineResult result = FlutterEngineRun(FLUTTER_ENGINE_VERSION,
                                                  &renderer, &args, &ws,
