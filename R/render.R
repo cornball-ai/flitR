@@ -1,0 +1,81 @@
+#' Render a scene to a PNG file
+#'
+#' Serializes the scene, hands it to the bundled C++ embedder, and returns
+#' the path to the resulting PNG. Phase 0 of flitR ships only this offline
+#' renderer; live windows arrive once the engine threading model lands.
+#'
+#' @param scene a `flitR_scene` from [scene()]
+#' @param output PNG path (defaults to a tempfile)
+#'
+#' @return The path to the rendered PNG, invisibly.
+#' @export
+render <- function(scene, output = tempfile(fileext = ".png")) {
+  if (!inherits(scene, "flitR_scene")) {
+    stop("scene must be a flitR_scene from scene()", call. = FALSE)
+  }
+  json <- to_json(unclass(scene))
+  json_path <- tempfile(fileext = ".json")
+  on.exit(unlink(json_path), add = TRUE)
+  writeLines(json, json_path)
+
+  paths <- engine_paths()
+  status <- system2(paths$binary,
+                    args = c(shQuote(json_path),
+                             shQuote(paths$assets),
+                             shQuote(paths$icu),
+                             shQuote(output)),
+                    stdout = TRUE, stderr = TRUE)
+  if (!file.exists(output)) {
+    stop("flitR render failed:\n", paste(status, collapse = "\n"),
+         call. = FALSE)
+  }
+  invisible(output)
+}
+
+# Resolves the three on-disk artifacts the embedder needs. Honors environment
+# overrides; otherwise falls back to the dev-tree layout produced by
+# tools/run_spike.sh.
+engine_paths <- function() {
+  bin <- Sys.getenv("FLITR_BINARY", "")
+  assets <- Sys.getenv("FLITR_ASSETS", "")
+  icu <- Sys.getenv("FLITR_ICU", "")
+
+  if (!nzchar(bin)) {
+    bin <- find_first(c(
+      file.path(getwd(), "embedder", "build", "flitR_spike"),
+      "/home/troy/tinyverse/flitR/embedder/build/flitR_spike"
+    ))
+  }
+  if (!nzchar(assets)) {
+    assets <- find_first(c(
+      file.path(getwd(), "shim", "build"),
+      "/home/troy/tinyverse/flitR/shim/build"
+    ), kind = "dir")
+  }
+  if (!nzchar(icu)) {
+    flutter <- Sys.getenv("FLITR_FLUTTER_SDK",
+                          "~/.local/share/flitR-tools/flutter")
+    flutter <- path.expand(flutter)
+    icu <- file.path(flutter, "bin", "cache", "artifacts", "engine",
+                      "linux-x64", "icudtl.dat")
+  }
+
+  for (nm in c("binary", "assets", "icu")) {
+    p <- get(if (nm == "binary") "bin" else nm)
+    if (!nzchar(p) || !file.exists(p)) {
+      stop(sprintf(
+        "flitR %s not found at %s. Run tools/run_spike.sh or set FLITR_%s.",
+        nm, p, toupper(nm)), call. = FALSE)
+    }
+  }
+
+  list(binary = bin, assets = assets, icu = icu)
+}
+
+find_first <- function(paths, kind = "file") {
+  for (p in paths) {
+    ok <- if (kind == "dir") dir.exists(p) else file.exists(p)
+    if (ok) return(p)
+  }
+  ""
+}

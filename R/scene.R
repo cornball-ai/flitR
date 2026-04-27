@@ -1,0 +1,73 @@
+#' Build a scene
+#'
+#' A scene is a flat list of draw operations rendered in order onto a canvas
+#' of the given size.
+#'
+#' @param ... draw operations (see [rect()], [text()], [clear()])
+#' @param width,height canvas size in logical pixels
+#'
+#' @return A `flitR_scene` object suitable for [render()].
+#' @export
+scene <- function(..., width = 800, height = 600) {
+  ops <- list(...)
+  structure(
+    list(width = as.numeric(width),
+         height = as.numeric(height),
+         ops = ops),
+    class = "flitR_scene"
+  )
+}
+
+#' Draw operations
+#'
+#' Each function returns a list describing one draw operation. Pass them to
+#' [scene()] to compose a frame.
+#'
+#' @param x,y top-left corner in logical pixels
+#' @param w,h width and height in logical pixels
+#' @param color color string, either a hex literal `"#RRGGBB"` /
+#'   `"#RRGGBBAA"` or a base R named color (`"red"`, `"steelblue"`, ...)
+#' @param text string to draw
+#' @param size font size in logical pixels
+#'
+#' @name flitR_ops
+NULL
+
+#' @rdname flitR_ops
+#' @export
+clear <- function(color = "#FFFFFF") {
+  list(op = "clear", color = normalize_color(color))
+}
+
+#' @rdname flitR_ops
+#' @export
+rect <- function(x, y, w, h, color = "#000000") {
+  list(op = "rect",
+       x = as.numeric(x), y = as.numeric(y),
+       w = as.numeric(w), h = as.numeric(h),
+       color = normalize_color(color))
+}
+
+#' @rdname flitR_ops
+#' @export
+text <- function(x, y, text, size = 14, color = "#000000") {
+  list(op = "text",
+       x = as.numeric(x), y = as.numeric(y),
+       text = as.character(text)[1],
+       size = as.numeric(size),
+       color = normalize_color(color))
+}
+
+normalize_color <- function(c) {
+  if (length(c) != 1 || !is.character(c)) {
+    stop("color must be a single string", call. = FALSE)
+  }
+  if (startsWith(c, "#")) {
+    s <- substring(c, 2)
+    if (nchar(s) == 6) return(paste0("#", toupper(s), "FF"))
+    if (nchar(s) == 8) return(paste0("#", toupper(s)))
+    stop("hex color must be #RRGGBB or #RRGGBBAA", call. = FALSE)
+  }
+  rgb <- grDevices::col2rgb(c, alpha = FALSE)
+  sprintf("#%02X%02X%02XFF", rgb[1L, 1L], rgb[2L, 1L], rgb[3L, 1L])
+}

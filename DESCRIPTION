@@ -12,7 +12,5 @@ Description: A small R-native UI framework, authored in R, shipped as
     (Linux, macOS, Windows) and Android first.
 License: MIT + file LICENSE
 Encoding: UTF-8
-LinkingTo: Rcpp
-Imports: Rcpp
-SystemRequirements: C++17, Flutter Engine
+SystemRequirements: C++17, Flutter Engine, Flutter SDK 3.41 (build-time only)
 RoxygenNote: 7.3.2
