@@ -21,10 +21,8 @@ scene <- function(..., width = 800, height = 600) {
   if (length(hits) > 0L) {
     if (is.null(.flitR_env$widgets)) .flitR_env$widgets <- list()
     for (h in hits) {
-      .flitR_env$widgets[[h$id]] <- list(
-        id = h$id, x = h$x, y = h$y, w = h$w, h = h$h,
-        on_click = h$on_click
-      )
+      h$op <- NULL  # the registry entry is the hit op minus the tag
+      .flitR_env$widgets[[h$id]] <- h
     }
   }
   ops <- Filter(function(o) !identical(o$op, "hit"), ops)

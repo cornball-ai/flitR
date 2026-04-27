@@ -1,42 +1,6 @@
 # Events: clicks come from the daemon over the same TCP connection. R does
 # its own hit testing in run() because the geometry already lives in R.
 
-#' Interactive button widget
-#'
-#' Returns a list of three ops: a background rect, a label text, and a
-#' "hit" record that carries the `on_click` closure with its rect. The
-#' hit op is translated by layout primitives like rect/text, so a button
-#' wrapped in [column()] or [padding()] still hit-tests in the right
-#' place. [scene()] strips hit ops out of the wire scene at the end and
-#' registers them with the dispatcher.
-#'
-#' @param id stable string identifying this button
-#' @param x,y top-left corner of the button rect
-#' @param w,h width and height of the button rect
-#' @param label text shown inside the button
-#' @param on_click function called with no arguments on each click
-#' @param bg,color rect color and label color
-#'
-#' @return A list of draw ops including the hit record.
-#' @export
-button <- function(id, x, y, w, h, label,
-                    on_click = NULL,
-                    bg = "#dddddd", color = "#000000") {
-  out <- list(
-    rect(x, y, w, h, bg),
-    text(x + 12, y + 10, label, color = color)
-  )
-  if (!is.null(on_click)) {
-    out[[length(out) + 1L]] <- list(
-      op = "hit", id = as.character(id)[1L],
-      x = as.numeric(x), y = as.numeric(y),
-      w = as.numeric(w), h = as.numeric(h),
-      on_click = on_click
-    )
-  }
-  out
-}
-
 #' Run the flitR event loop
 #'
 #' Blocks the R prompt and dispatches events for the currently registered
@@ -119,13 +83,24 @@ read_framed_message <- function(conn) {
   rawToChar(payload)
 }
 
-# Parses one event JSON message and dispatches it. Click events go to
-# button() hit zones; other event kinds fan out to globally-registered
-# handlers via on_key() / on_scroll() / on_char() / on_close().
+# Parses one event JSON message and dispatches it. Clicks go to widget
+# hit zones (button / input / checkbox / slider); char and key events on
+# a focused input get routed to that input first; everything else fans
+# out to globally-registered handlers via on_key() / on_scroll() / etc.
 handle_event_json <- function(json) {
   evt <- tryCatch(jsonlite::fromJSON(json, simplifyVector = TRUE),
                    error = function(e) NULL)
   if (is.null(evt) || is.null(evt$kind)) return(invisible(NULL))
+
+  if (!is.null(.flitR_env$focused_input)) {
+    if (evt$kind == "char") {
+      handle_input_char(evt$codepoint)
+      return(invisible(NULL))
+    }
+    if (evt$kind == "key" && (evt$action == 1L || evt$action == 2L)) {
+      if (handle_input_key(evt$key)) return(invisible(NULL))
+    }
+  }
 
   switch(evt$kind,
     click = dispatch_click(evt$x, evt$y),
@@ -154,11 +129,70 @@ dispatch_click <- function(x, y) {
   for (w in .flitR_env$widgets) {
     if (x >= w$x && x < w$x + w$w &&
         y >= w$y && y < w$y + w$h) {
-      tryCatch(w$on_click(),
-               error = function(e) message("flitR click handler error: ",
-                                            conditionMessage(e)))
+      if (!is.null(w$slider)) {
+        s <- w$slider
+        rel <- (x - s$track_x) / max(1, s$track_w - s$knob_w)
+        rel <- max(0, min(1, rel))
+        new_val <- s$min + rel * (s$max - s$min)
+        tryCatch(s$on_change(new_val),
+                 error = function(e) message("flitR slider error: ",
+                                              conditionMessage(e)))
+      } else if (is.function(w$on_click)) {
+        tryCatch(w$on_click(),
+                 error = function(e) message("flitR click error: ",
+                                              conditionMessage(e)))
+      }
       return(invisible(NULL))
     }
   }
+  # Click landed outside any widget. Blur the focused input so the next
+  # keystroke doesn't keep going into it.
+  if (!is.null(.flitR_env$focused_input)) {
+    .flitR_env$focused_input <- NULL
+    .flitR_env$dirty <- TRUE
+  }
   invisible(NULL)
+}
+
+# GLFW key codes used by the input widget.
+.GLFW_KEY_ESCAPE <- 256L
+.GLFW_KEY_ENTER  <- 257L
+.GLFW_KEY_BACKSPACE <- 259L
+
+handle_input_char <- function(cp) {
+  fid <- .flitR_env$focused_input
+  w <- .flitR_env$widgets[[fid]]
+  if (is.null(w) || is.null(w$input)) return(invisible(NULL))
+  new_val <- paste0(w$input$value, intToUtf8(cp))
+  # Cache so successive chars in the same tick compose, before the next
+  # rebuild reads back from the user's state cell.
+  .flitR_env$widgets[[fid]]$input$value <- new_val
+  tryCatch(w$input$on_change(new_val),
+           error = function(e) message("flitR input error: ",
+                                        conditionMessage(e)))
+  invisible(NULL)
+}
+
+# Returns TRUE if the key was consumed by the focused input.
+handle_input_key <- function(key) {
+  fid <- .flitR_env$focused_input
+  w <- .flitR_env$widgets[[fid]]
+  if (is.null(w) || is.null(w$input)) return(FALSE)
+  if (key == .GLFW_KEY_BACKSPACE) {
+    val <- w$input$value
+    if (nchar(val) > 0L) {
+      new_val <- substr(val, 1L, nchar(val) - 1L)
+      .flitR_env$widgets[[fid]]$input$value <- new_val
+      tryCatch(w$input$on_change(new_val),
+               error = function(e) message("flitR input error: ",
+                                            conditionMessage(e)))
+    }
+    return(TRUE)
+  }
+  if (key == .GLFW_KEY_ENTER || key == .GLFW_KEY_ESCAPE) {
+    .flitR_env$focused_input <- NULL
+    .flitR_env$dirty <- TRUE
+    return(TRUE)
+  }
+  FALSE
 }
