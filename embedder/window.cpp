@@ -1,27 +1,36 @@
-// flitR Phase 0/2 windowed embedder, software-render + GL blit edition.
+// flitR persistent windowed embedder.
 //
-// Engine runs in software mode and writes BGRA buffers to a staging area on
-// its render thread. The main thread owns the GLFW window and the only GL
-// context, polls events, and blits the latest buffer to the screen with
-// glDrawPixels. Engine threads never touch GL, which sidesteps the
-// GrGLExtensions::init race we hit when handing GL contexts to the engine.
+// Engine runs in software mode. Main thread owns the GLFW window, the GL
+// context, and the engine's platform-message dispatch. A listener thread
+// accepts a localhost TCP connection from the R session and reads
+// length-prefixed JSON scene messages, handing each to the main thread via
+// a pending slot guarded by a mutex.
 //
-// usage: flitR_window <scene_json> <assets_dir> <icu_data>
+// usage: flitR_window <assets_dir> <icu_data> <port_file>
+//
+// On startup the daemon binds 127.0.0.1:0, writes the kernel-assigned port
+// to <port_file>, and listens. R reads the port and connects.
 
 #include "flutter_embedder.h"
 
 #include <GL/gl.h>
 #include <GLFW/glfw3.h>
 
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
 #include <atomic>
 #include <chrono>
+#include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <mutex>
-#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -30,12 +39,22 @@ namespace {
 
 struct WindowState {
   std::mutex mu;
-  std::vector<uint8_t> staging;  // BGRA pixels straight from the engine
+  // Pixel buffer most-recently received from the engine.
+  std::vector<uint8_t> staging;
   size_t width = 0;
   size_t height = 0;
   bool dirty = false;
+  bool first_frame_seen = false;
+  // Latest scene JSON received from the socket; sent to the engine from the
+  // main loop. Kept around so we can re-send during the brief window where
+  // the Dart isolate isn't ready to receive yet.
+  std::vector<uint8_t> pending_scene;
+  bool scene_dirty = false;
+  std::chrono::steady_clock::time_point last_send{};
   GLFWwindow* window = nullptr;
   FlutterEngine engine = nullptr;
+  // Set when the R client disconnects; main loop polls this and exits.
+  std::atomic<bool> client_gone{false};
 };
 
 bool SoftwareSurfacePresent(void* user_data,
@@ -50,9 +69,8 @@ bool SoftwareSurfacePresent(void* user_data,
     w->width = row_bytes / 4;
     w->height = height;
     w->dirty = true;
+    w->first_frame_seen = true;
   }
-  // Kick the main thread out of glfwWaitEvents so it blits without waiting
-  // for an unrelated input event.
   glfwPostEmptyEvent();
   return true;
 }
@@ -79,38 +97,81 @@ void OnGlfwError(int code, const char* description) {
   std::fprintf(stderr, "GLFW error %d: %s\n", code, description);
 }
 
-std::string ReadFile(const std::string& path) {
-  std::ifstream in(path, std::ios::binary);
-  std::ostringstream ss;
-  ss << in.rdbuf();
-  return ss.str();
+bool ReadAll(int fd, void* buf, size_t n) {
+  auto* p = static_cast<uint8_t*>(buf);
+  while (n > 0) {
+    ssize_t r = ::read(fd, p, n);
+    if (r == 0) return false;  // EOF
+    if (r < 0) {
+      if (errno == EINTR) continue;
+      return false;
+    }
+    p += r;
+    n -= static_cast<size_t>(r);
+  }
+  return true;
 }
 
-// Quick-and-dirty width/height sniffer so the window opens at the scene's
-// declared size. Real JSON parsing would be cleaner, but the wire format is
-// our own and we control its shape; revisit when scenes get nested.
-struct SceneSize {
-  int width = 800;
-  int height = 600;
-};
+void HandleClient(int client_fd, WindowState* w, std::atomic<bool>* stop) {
+  while (!stop->load(std::memory_order_relaxed)) {
+    uint32_t len_be = 0;
+    if (!ReadAll(client_fd, &len_be, sizeof(len_be))) break;
+    const uint32_t len = ntohl(len_be);
+    if (len == 0 || len > 64u * 1024u * 1024u) break;
+    std::vector<uint8_t> payload(len);
+    if (!ReadAll(client_fd, payload.data(), len)) break;
 
-SceneSize SniffSize(const std::string& json) {
-  SceneSize s;
-  auto find = [&](const char* key, int& out) {
-    const std::string needle = std::string("\"") + key + "\"";
-    size_t pos = json.find(needle);
-    if (pos == std::string::npos) return;
-    pos = json.find(':', pos);
-    if (pos == std::string::npos) return;
-    ++pos;
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t')) ++pos;
-    char* end = nullptr;
-    const double v = std::strtod(json.c_str() + pos, &end);
-    if (end != json.c_str() + pos && v > 0) out = static_cast<int>(v);
-  };
-  find("width", s.width);
-  find("height", s.height);
-  return s;
+    {
+      std::lock_guard<std::mutex> lock(w->mu);
+      w->pending_scene = std::move(payload);
+      w->scene_dirty = true;
+      w->first_frame_seen = false;  // new scene → wait for its first frame
+    }
+    glfwPostEmptyEvent();
+  }
+  // R disconnected. Tell the main loop to exit so the daemon doesn't hang
+  // on around after its only client.
+  w->client_gone.store(true, std::memory_order_relaxed);
+  glfwPostEmptyEvent();
+}
+
+void ListenLoop(int listen_fd, WindowState* w, std::atomic<bool>* stop) {
+  while (!stop->load(std::memory_order_relaxed)) {
+    int client = ::accept(listen_fd, nullptr, nullptr);
+    if (client < 0) {
+      if (errno == EINTR) continue;
+      // shutdown(listen_fd, ...) returns EINVAL/EBADF here on stop.
+      return;
+    }
+    HandleClient(client, w, stop);
+    ::close(client);
+  }
+}
+
+int OpenListener(int* out_port) {
+  int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0) return -1;
+  int yes = 1;
+  ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+  sockaddr_in addr = {};
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  addr.sin_port = 0;
+  if (::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
+    ::close(fd);
+    return -1;
+  }
+  if (::listen(fd, 4) < 0) {
+    ::close(fd);
+    return -1;
+  }
+  socklen_t alen = sizeof(addr);
+  if (::getsockname(fd, reinterpret_cast<sockaddr*>(&addr), &alen) < 0) {
+    ::close(fd);
+    return -1;
+  }
+  *out_port = ntohs(addr.sin_port);
+  return fd;
 }
 
 }  // namespace
@@ -118,21 +179,13 @@ SceneSize SniffSize(const std::string& json) {
 int main(int argc, char** argv) {
   if (argc < 4) {
     std::fprintf(stderr,
-                 "usage: %s <scene_json> <assets_dir> <icu_data>\n",
+                 "usage: %s <assets_dir> <icu_data> <port_file>\n",
                  argv[0]);
     return 64;
   }
-
-  const std::string scene_json_path = argv[1];
-  const std::string assets_path = argv[2];
-  const std::string icu_data_path = argv[3];
-
-  const std::string scene_json = ReadFile(scene_json_path);
-  if (scene_json.empty()) {
-    std::fprintf(stderr, "Failed to read scene JSON: %s\n",
-                 scene_json_path.c_str());
-    return 1;
-  }
+  const std::string assets_path = argv[1];
+  const std::string icu_data_path = argv[2];
+  const std::string port_file = argv[3];
 
   glfwSetErrorCallback(OnGlfwError);
   if (!glfwInit()) {
@@ -140,12 +193,8 @@ int main(int argc, char** argv) {
     return 1;
   }
 
-  const SceneSize size = SniffSize(scene_json);
-
-  // Default GL profile (compatibility) so glDrawPixels is available.
   glfwWindowHint(GLFW_VISIBLE, GLFW_TRUE);
-  GLFWwindow* window =
-      glfwCreateWindow(size.width, size.height, "flitR", nullptr, nullptr);
+  GLFWwindow* window = glfwCreateWindow(800, 600, "flitR", nullptr, nullptr);
   if (window == nullptr) {
     std::fprintf(stderr, "glfwCreateWindow failed\n");
     glfwTerminate();
@@ -180,41 +229,54 @@ int main(int argc, char** argv) {
   }
   SendWindowMetrics(&ws);
 
-  FlutterPlatformMessage msg = {};
-  msg.struct_size = sizeof(FlutterPlatformMessage);
-  msg.channel = "flitR/scene";
-  msg.message = reinterpret_cast<const uint8_t*>(scene_json.data());
-  msg.message_size = scene_json.size();
+  int port = 0;
+  int listen_fd = OpenListener(&port);
+  if (listen_fd < 0) {
+    std::fprintf(stderr, "Failed to open listener: %s\n", std::strerror(errno));
+    FlutterEngineShutdown(ws.engine);
+    glfwDestroyWindow(window);
+    glfwTerminate();
+    return 1;
+  }
+  {
+    std::ofstream pf(port_file);
+    pf << port << "\n";
+  }
 
-  bool first_frame_seen = false;
-  auto last_send = std::chrono::steady_clock::now() - std::chrono::seconds(1);
-  std::vector<uint8_t> last_pixels;
-  size_t last_w = 0;
-  size_t last_h = 0;
+  std::atomic<bool> stop{false};
+  std::thread listener(ListenLoop, listen_fd, &ws, &stop);
 
-  while (!glfwWindowShouldClose(window)) {
-    if (!first_frame_seen) {
-      const auto now = std::chrono::steady_clock::now();
-      if (now - last_send >= std::chrono::milliseconds(50)) {
-        FlutterEngineSendPlatformMessage(ws.engine, &msg);
-        last_send = now;
-      }
-    }
-
+  while (!glfwWindowShouldClose(window) &&
+         !ws.client_gone.load(std::memory_order_relaxed)) {
     glfwWaitEventsTimeout(0.016);
 
-    bool have_new = false;
+    // Forward the latest pending scene to the engine on the platform
+    // (main) thread. Re-send periodically until the first frame for that
+    // scene comes back; afterwards only on new scenes.
+    bool send_now = false;
+    std::vector<uint8_t> to_send;
     {
       std::lock_guard<std::mutex> lock(ws.mu);
-      if (ws.dirty) {
-        last_pixels = std::move(ws.staging);
-        ws.staging.clear();
-        last_w = ws.width;
-        last_h = ws.height;
-        ws.dirty = false;
-        have_new = true;
-        first_frame_seen = true;
+      const auto now = std::chrono::steady_clock::now();
+      if (!ws.pending_scene.empty()) {
+        const bool retry_window =
+            !ws.first_frame_seen &&
+            now - ws.last_send >= std::chrono::milliseconds(50);
+        if (ws.scene_dirty || retry_window) {
+          to_send = ws.pending_scene;
+          ws.scene_dirty = false;
+          ws.last_send = now;
+          send_now = true;
+        }
       }
+    }
+    if (send_now) {
+      FlutterPlatformMessage msg = {};
+      msg.struct_size = sizeof(FlutterPlatformMessage);
+      msg.channel = "flitR/scene";
+      msg.message = to_send.data();
+      msg.message_size = to_send.size();
+      FlutterEngineSendPlatformMessage(ws.engine, &msg);
     }
 
     int fb_w = 0;
@@ -222,27 +284,38 @@ int main(int argc, char** argv) {
     glfwGetFramebufferSize(window, &fb_w, &fb_h);
     glViewport(0, 0, fb_w, fb_h);
 
-    if (last_pixels.empty()) {
-      // Pre-frame: a visible color makes it obvious if the window is alive
-      // but the engine hasn't delivered yet.
-      glClearColor(0.05f, 0.05f, 0.10f, 1.0f);
-      glClear(GL_COLOR_BUFFER_BIT);
-    } else {
-      glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-      glClear(GL_COLOR_BUFFER_BIT);
-      // glDrawPixels draws bottom-up by default; flip Y via PixelZoom and
-      // raster-pos at the top-left of clip space.
-      glPixelZoom(1.0f, -1.0f);
-      glRasterPos2f(-1.0f, 1.0f);
-      glDrawPixels(static_cast<GLsizei>(last_w),
-                   static_cast<GLsizei>(last_h),
-                   GL_BGRA,
-                   GL_UNSIGNED_BYTE,
-                   last_pixels.data());
-      (void)have_new;
+    std::vector<uint8_t> pixels;
+    size_t pw = 0;
+    size_t ph = 0;
+    {
+      std::lock_guard<std::mutex> lock(ws.mu);
+      if (ws.dirty) {
+        pixels = std::move(ws.staging);
+        ws.staging.clear();
+        pw = ws.width;
+        ph = ws.height;
+        ws.dirty = false;
+      } else {
+        // No new frame; nothing to redraw. Skip swap to avoid burning vsync.
+        continue;
+      }
     }
+
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glPixelZoom(1.0f, -1.0f);
+    glRasterPos2f(-1.0f, 1.0f);
+    glDrawPixels(static_cast<GLsizei>(pw),
+                 static_cast<GLsizei>(ph),
+                 GL_BGRA, GL_UNSIGNED_BYTE, pixels.data());
     glfwSwapBuffers(window);
   }
+
+  stop.store(true, std::memory_order_relaxed);
+  ::shutdown(listen_fd, SHUT_RDWR);
+  ::close(listen_fd);
+  if (listener.joinable()) listener.join();
+  ::unlink(port_file.c_str());
 
   FlutterEngineShutdown(ws.engine);
   glfwDestroyWindow(window);

@@ -1,44 +1,118 @@
-#' Show a scene in a native window
+# Persistent flitR window: one daemon per R session, scenes pushed over TCP.
+#
+# Lifecycle:
+# - First show() spawns flitR_window, waits for it to write its bound port,
+#   opens a localhost TCP connection, and caches it in .flitR_env.
+# - Subsequent show() reuses the cached connection.
+# - close_window() (also .onUnload) closes the connection; the daemon
+#   detects EOF on its only client and exits, so we don't need to track
+#   the child PID.
+
+.flitR_env <- new.env(parent = emptyenv())
+
+#' Show a scene in the persistent flitR window
 #'
-#' Spawns the bundled windowed embedder in the background and returns
-#' immediately, leaving the R prompt free. Close the window to terminate
-#' the renderer. The window connects to the X server in `DISPLAY` (or
-#' Wayland via Xwayland); on a headless host you'll need to forward a
-#' display.
+#' Spawns a windowed flitR daemon on first call (or after the user closes
+#' the window) and reuses it for the rest of the R session. Each call ships
+#' the scene to the daemon over a localhost TCP connection.
 #'
 #' @param scene a `flitR_scene` from [scene()]
-#' @param wait if `TRUE`, block until the window closes
 #'
 #' @return The scene, invisibly.
 #' @export
-show <- function(scene, wait = FALSE) {
+show <- function(scene) {
   if (!inherits(scene, "flitR_scene")) {
     stop("scene must be a flitR_scene from scene()", call. = FALSE)
   }
+  payload <- charToRaw(to_json(unclass(scene)))
 
-  json <- to_json(unclass(scene))
-  json_path <- tempfile(fileext = ".json")
-  writeLines(json, json_path)
+  send <- function(conn) {
+    writeBin(as.integer(length(payload)), conn,
+             size = 4L, endian = "big")
+    writeBin(payload, conn)
+    flush(conn)
+  }
 
+  conn <- ensure_window()
+  ok <- tryCatch({ send(conn); TRUE },
+                  error = function(e) FALSE,
+                  warning = function(w) FALSE)
+  if (!ok) {
+    # Daemon probably exited (window closed). Spawn a fresh one and retry
+    # exactly once.
+    close_window()
+    conn <- ensure_window()
+    send(conn)
+  }
+  invisible(scene)
+}
+
+#' Close the flitR window
+#'
+#' Closes the cached TCP connection. The daemon sees EOF and exits on its
+#' own. Called automatically on package unload.
+#' @export
+close_window <- function() {
+  conn <- .flitR_env$conn
+  if (!is.null(conn)) {
+    try(close(conn), silent = TRUE)
+    .flitR_env$conn <- NULL
+  }
+  invisible(NULL)
+}
+
+ensure_window <- function() {
+  conn <- .flitR_env$conn
+  if (!is.null(conn) &&
+      tryCatch(isOpen(conn), error = function(e) FALSE)) {
+    return(conn)
+  }
+  spawn_window()
+}
+
+spawn_window <- function() {
   paths <- engine_paths()
   bin <- file.path(dirname(paths$binary), "flitR_window")
   if (!file.exists(bin)) {
     stop("flitR_window binary not found at ", bin,
-         ". Build it with cmake first.", call. = FALSE)
+         ". Build with cmake first.", call. = FALSE)
   }
 
-  args <- c(shQuote(json_path),
-            shQuote(paths$assets),
-            shQuote(paths$icu))
+  port_file <- tempfile(pattern = "flitR-", fileext = ".port")
+  system2(bin,
+          args = c(shQuote(paths$assets),
+                    shQuote(paths$icu),
+                    shQuote(port_file)),
+          wait = FALSE, stdout = NULL, stderr = NULL)
 
-  if (wait) {
-    on.exit(unlink(json_path), add = TRUE)
-    system2(bin, args = args)
-  } else {
-    # Detached so closing R doesn't kill the window. The JSON file lives
-    # until the OS cleans tmp; cleaner cleanup needs a wrapper script.
-    system2(bin, args = args, wait = FALSE,
-            stdout = NULL, stderr = NULL)
+  port <- wait_for_port(port_file, timeout_s = 5)
+  if (is.null(port)) {
+    stop("flitR_window did not write port file in time", call. = FALSE)
   }
-  invisible(scene)
+
+  conn <- socketConnection(host = "127.0.0.1", port = port,
+                            open = "wb", blocking = TRUE,
+                            server = FALSE, timeout = 30)
+  .flitR_env$conn <- conn
+  conn
+}
+
+wait_for_port <- function(path, timeout_s) {
+  deadline <- Sys.time() + timeout_s
+  while (Sys.time() < deadline) {
+    if (file.exists(path)) {
+      txt <- tryCatch(readLines(path, n = 1, warn = FALSE),
+                       error = function(e) character())
+      if (length(txt) >= 1L) {
+        port <- suppressWarnings(as.integer(txt[1L]))
+        if (!is.na(port) && port > 0L) return(port)
+      }
+    }
+    Sys.sleep(0.02)
+  }
+  NULL
+}
+
+.onUnload <- function(libpath) {
+  try(close_window(), silent = TRUE)
 }
