@@ -110,19 +110,68 @@ void OnFramebufferSize(GLFWwindow* window, int /*width*/, int /*height*/) {
   SendWindowMetrics(w);
 }
 
-void OnMouseButton(GLFWwindow* window, int button, int action, int /*mods*/) {
-  if (action != GLFW_PRESS) return;
-  if (button != GLFW_MOUSE_BUTTON_LEFT) return;
+void OnMouseButton(GLFWwindow* window, int button, int action, int mods) {
   auto* w = static_cast<WindowState*>(glfwGetWindowUserPointer(window));
   if (w == nullptr) return;
   double x = 0;
   double y = 0;
   glfwGetCursorPos(window, &x, &y);
-  char buf[128];
-  const int n = std::snprintf(buf, sizeof(buf),
-                              "{\"kind\":\"click\",\"x\":%.0f,\"y\":%.0f}",
-                              x, y);
+  char buf[256];
+  // Emit a "click" only on left-button press for the simple hit-test
+  // case. Always also emit raw mouse_down / mouse_up so callers can
+  // reconstruct drags and chords.
+  if (action == GLFW_PRESS && button == GLFW_MOUSE_BUTTON_LEFT) {
+    int n = std::snprintf(buf, sizeof(buf),
+                           "{\"kind\":\"click\",\"x\":%.0f,\"y\":%.0f}",
+                           x, y);
+    if (n > 0) SendToClient(w, std::string(buf, static_cast<size_t>(n)));
+  }
+  const char* kind = (action == GLFW_PRESS) ? "mouse_down" : "mouse_up";
+  int n = std::snprintf(buf, sizeof(buf),
+                         "{\"kind\":\"%s\",\"button\":%d,\"x\":%.0f,"
+                         "\"y\":%.0f,\"mods\":%d}",
+                         kind, button, x, y, mods);
   if (n > 0) SendToClient(w, std::string(buf, static_cast<size_t>(n)));
+}
+
+void OnKey(GLFWwindow* window, int key, int scancode, int action, int mods) {
+  auto* w = static_cast<WindowState*>(glfwGetWindowUserPointer(window));
+  if (w == nullptr) return;
+  char buf[256];
+  int n = std::snprintf(buf, sizeof(buf),
+                         "{\"kind\":\"key\",\"key\":%d,\"scancode\":%d,"
+                         "\"action\":%d,\"mods\":%d}",
+                         key, scancode, action, mods);
+  if (n > 0) SendToClient(w, std::string(buf, static_cast<size_t>(n)));
+}
+
+void OnChar(GLFWwindow* window, unsigned int codepoint) {
+  auto* w = static_cast<WindowState*>(glfwGetWindowUserPointer(window));
+  if (w == nullptr) return;
+  char buf[64];
+  int n = std::snprintf(buf, sizeof(buf),
+                         "{\"kind\":\"char\",\"codepoint\":%u}", codepoint);
+  if (n > 0) SendToClient(w, std::string(buf, static_cast<size_t>(n)));
+}
+
+void OnScroll(GLFWwindow* window, double dx, double dy) {
+  auto* w = static_cast<WindowState*>(glfwGetWindowUserPointer(window));
+  if (w == nullptr) return;
+  double x = 0;
+  double y = 0;
+  glfwGetCursorPos(window, &x, &y);
+  char buf[256];
+  int n = std::snprintf(buf, sizeof(buf),
+                         "{\"kind\":\"scroll\",\"x\":%.0f,\"y\":%.0f,"
+                         "\"dx\":%.3f,\"dy\":%.3f}",
+                         x, y, dx, dy);
+  if (n > 0) SendToClient(w, std::string(buf, static_cast<size_t>(n)));
+}
+
+void OnWindowClose(GLFWwindow* window) {
+  auto* w = static_cast<WindowState*>(glfwGetWindowUserPointer(window));
+  if (w == nullptr) return;
+  SendToClient(w, "{\"kind\":\"close\"}");
 }
 
 void OnGlfwError(int code, const char* description) {
@@ -248,6 +297,10 @@ int main(int argc, char** argv) {
   glfwSetWindowUserPointer(window, &ws);
   glfwSetFramebufferSizeCallback(window, OnFramebufferSize);
   glfwSetMouseButtonCallback(window, OnMouseButton);
+  glfwSetKeyCallback(window, OnKey);
+  glfwSetCharCallback(window, OnChar);
+  glfwSetScrollCallback(window, OnScroll);
+  glfwSetWindowCloseCallback(window, OnWindowClose);
   glfwFocusWindow(window);
 
   FlutterRendererConfig renderer = {};

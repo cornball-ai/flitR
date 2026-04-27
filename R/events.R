@@ -92,7 +92,7 @@ run <- function(timeout_s = 0.05) {
 # Pushes a scene to the daemon as a length-prefixed JSON message. Used by
 # both the interactive run() loop and the one-shot show() path.
 send_scene_to_conn <- function(conn, scene) {
-  payload <- charToRaw(to_json(unclass(scene)))
+  payload <- charToRaw(jsonlite::toJSON(unclass(scene), auto_unbox = TRUE))
   writeBin(as.integer(length(payload)), conn,
            size = 4L, endian = "big")
   writeBin(payload, conn)
@@ -115,24 +115,34 @@ read_framed_message <- function(conn) {
   rawToChar(payload)
 }
 
-# Tiny ad-hoc parser for the events the daemon emits. Good enough for
-# {"kind":"click","x":N,"y":M}; a real JSON parser arrives when we ship
-# more event types.
-parse_event_json <- function(s) {
-  kind <- regmatches(s, regexpr('"kind"\\s*:\\s*"[^"]+"', s))
-  kind <- if (length(kind)) sub('.*"kind"\\s*:\\s*"([^"]+)".*', "\\1", kind) else NA_character_
-  num <- function(field) {
-    m <- regmatches(s, regexpr(paste0('"', field, '"\\s*:\\s*-?[0-9]+(\\.[0-9]+)?'), s))
-    if (!length(m)) return(NA_real_)
-    as.numeric(sub('.*:\\s*', "", m))
-  }
-  list(kind = kind, x = num("x"), y = num("y"))
+# Parses one event JSON message and dispatches it. Click events go to
+# button() hit zones; other event kinds fan out to globally-registered
+# handlers via on_key() / on_scroll() / on_char() / on_close().
+handle_event_json <- function(json) {
+  evt <- tryCatch(jsonlite::fromJSON(json, simplifyVector = TRUE),
+                   error = function(e) NULL)
+  if (is.null(evt) || is.null(evt$kind)) return(invisible(NULL))
+
+  switch(evt$kind,
+    click = dispatch_click(evt$x, evt$y),
+    key = call_handler("key", evt$key, evt$scancode, evt$action, evt$mods),
+    char = call_handler("char", evt$codepoint),
+    scroll = call_handler("scroll", evt$x, evt$y, evt$dx, evt$dy),
+    mouse_down = call_handler("mouse_down", evt$button, evt$x, evt$y, evt$mods),
+    mouse_up = call_handler("mouse_up", evt$button, evt$x, evt$y, evt$mods),
+    close = call_handler("close"),
+    NULL
+  )
+  invisible(NULL)
 }
 
-handle_event_json <- function(json) {
-  evt <- parse_event_json(json)
-  if (is.na(evt$kind)) return(invisible(NULL))
-  if (evt$kind == "click") dispatch_click(evt$x, evt$y)
+call_handler <- function(kind, ...) {
+  h <- .flitR_env$handlers[[kind]]
+  if (is.null(h)) return(invisible(NULL))
+  tryCatch(h(...),
+           error = function(e) message("flitR ", kind,
+                                        " handler error: ",
+                                        conditionMessage(e)))
   invisible(NULL)
 }
 

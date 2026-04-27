@@ -13,7 +13,7 @@ render <- function(scene, output = tempfile(fileext = ".png")) {
   if (!inherits(scene, "flitR_scene")) {
     stop("scene must be a flitR_scene from scene()", call. = FALSE)
   }
-  json <- to_json(unclass(scene))
+  json <- jsonlite::toJSON(unclass(scene), auto_unbox = TRUE)
   json_path <- tempfile(fileext = ".json")
   on.exit(unlink(json_path), add = TRUE)
   writeLines(json, json_path)

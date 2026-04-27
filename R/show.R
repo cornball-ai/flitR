@@ -25,7 +25,7 @@ show <- function(scene) {
   if (!inherits(scene, "flitR_scene")) {
     stop("scene must be a flitR_scene from scene()", call. = FALSE)
   }
-  payload <- charToRaw(to_json(unclass(scene)))
+  payload <- charToRaw(jsonlite::toJSON(unclass(scene), auto_unbox = TRUE))
 
   send <- function(conn) {
     writeBin(as.integer(length(payload)), conn,
