@@ -5,41 +5,149 @@
 // never touch it; it has no logic of its own beyond translating draw commands
 // from the host (C++) into dart:ui calls.
 //
-// Phase 0 spike: hardcoded red rectangle, no platform-channel dispatch yet.
-// That arrives in Phase 1+ once the C++ side has scene serialization.
+// Wire protocol (channel "flitR/scene"):
+//   {
+//     "width":  Number,                        // logical width
+//     "height": Number,                        // logical height
+//     "ops": [                                 // draw commands, in order
+//       {"op": "clear", "color": "#RRGGBBAA"},
+//       {"op": "rect",  "x": N, "y": N, "w": N, "h": N, "color": "#RRGGBBAA"},
+//       {"op": "text",  "x": N, "y": N, "text": String,
+//                       "size": N, "color": "#RRGGBBAA"}
+//     ]
+//   }
+//
+// On a control message of "flitR/ready" with an empty body, the shim sends
+// back an empty reply so the host knows it can start pushing scenes. After
+// receiving a scene the shim schedules a frame and renders it.
 
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+const String _sceneChannel = 'flitR/scene';
+const String _readyChannel = 'flitR/ready';
+
+Map<String, dynamic>? _pendingScene;
+
 void main() {
+  ui.PlatformDispatcher.instance.onPlatformMessage = _onPlatformMessage;
   ui.PlatformDispatcher.instance.onBeginFrame = _onBeginFrame;
-  ui.PlatformDispatcher.instance.scheduleFrame();
+}
+
+void _onPlatformMessage(
+  String name,
+  ByteData? data,
+  ui.PlatformMessageResponseCallback? reply,
+) {
+  if (name == _readyChannel) {
+    if (reply != null) {
+      reply(ByteData(0));
+    }
+    return;
+  }
+  if (name == _sceneChannel) {
+    if (data == null) {
+      if (reply != null) reply(ByteData(0));
+      return;
+    }
+    try {
+      final String text = utf8.decode(data.buffer.asUint8List(
+          data.offsetInBytes, data.lengthInBytes));
+      final Map<String, dynamic> scene =
+          jsonDecode(text) as Map<String, dynamic>;
+      _pendingScene = scene;
+      ui.PlatformDispatcher.instance.scheduleFrame();
+    } catch (e) {
+      // Swallow malformed scenes; the host can recover by sending another.
+    }
+    if (reply != null) reply(ByteData(0));
+    return;
+  }
+  if (reply != null) reply(ByteData(0));
 }
 
 void _onBeginFrame(Duration timeStamp) {
+  final Map<String, dynamic>? scene = _pendingScene;
+  if (scene == null) return;
+
   final ui.FlutterView view = ui.PlatformDispatcher.instance.views.first;
-  final ui.Size size = view.physicalSize;
+  final ui.Size physical = view.physicalSize;
+  final double width = (scene['width'] as num?)?.toDouble() ?? physical.width;
+  final double height = (scene['height'] as num?)?.toDouble() ?? physical.height;
 
   final ui.PictureRecorder recorder = ui.PictureRecorder();
   final ui.Canvas canvas = ui.Canvas(
     recorder,
-    ui.Rect.fromLTWH(0, 0, size.width, size.height),
+    ui.Rect.fromLTWH(0, 0, width, height),
   );
 
-  // background: white
-  canvas.drawPaint(ui.Paint()..color = const ui.Color(0xFFFFFFFF));
-
-  // red rectangle, centered-ish
-  canvas.drawRect(
-    ui.Rect.fromLTWH(50, 50, 200, 120),
-    ui.Paint()..color = const ui.Color(0xFFFF0000),
-  );
+  final List<dynamic> ops = (scene['ops'] as List<dynamic>?) ?? <dynamic>[];
+  for (final dynamic raw in ops) {
+    if (raw is! Map<String, dynamic>) continue;
+    _runOp(canvas, raw);
+  }
 
   final ui.Picture picture = recorder.endRecording();
   final ui.SceneBuilder builder = ui.SceneBuilder();
   builder.addPicture(ui.Offset.zero, picture);
-
-  final ui.Scene scene = builder.build();
-  view.render(scene);
-  scene.dispose();
+  final ui.Scene built = builder.build();
+  view.render(built);
+  built.dispose();
   picture.dispose();
+}
+
+void _runOp(ui.Canvas canvas, Map<String, dynamic> op) {
+  final String type = op['op'] as String? ?? '';
+  switch (type) {
+    case 'clear':
+      canvas.drawPaint(ui.Paint()..color = _color(op['color']));
+      break;
+    case 'rect':
+      canvas.drawRect(
+        ui.Rect.fromLTWH(
+          (op['x'] as num).toDouble(),
+          (op['y'] as num).toDouble(),
+          (op['w'] as num).toDouble(),
+          (op['h'] as num).toDouble(),
+        ),
+        ui.Paint()..color = _color(op['color']),
+      );
+      break;
+    case 'text':
+      final ui.ParagraphBuilder pb = ui.ParagraphBuilder(ui.ParagraphStyle(
+        textAlign: ui.TextAlign.left,
+        fontSize: (op['size'] as num?)?.toDouble() ?? 14.0,
+      ));
+      pb.pushStyle(ui.TextStyle(color: _color(op['color'])));
+      pb.addText((op['text'] as String?) ?? '');
+      final ui.Paragraph paragraph = pb.build();
+      paragraph.layout(ui.ParagraphConstraints(width: 1e9));
+      canvas.drawParagraph(
+        paragraph,
+        ui.Offset(
+          (op['x'] as num).toDouble(),
+          (op['y'] as num).toDouble(),
+        ),
+      );
+      break;
+    default:
+      break;
+  }
+}
+
+ui.Color _color(dynamic raw) {
+  if (raw is! String) return const ui.Color(0xFF000000);
+  String s = raw;
+  if (s.startsWith('#')) s = s.substring(1);
+  if (s.length == 6) s = '${s}FF';  // assume opaque if alpha omitted
+  if (s.length != 8) return const ui.Color(0xFF000000);
+  final int rgba = int.tryParse(s, radix: 16) ?? 0xFF000000;
+  // Convert RGBA to ARGB for ui.Color.
+  final int r = (rgba >> 24) & 0xFF;
+  final int g = (rgba >> 16) & 0xFF;
+  final int b = (rgba >> 8) & 0xFF;
+  final int a = rgba & 0xFF;
+  return ui.Color((a << 24) | (r << 16) | (g << 8) | b);
 }
