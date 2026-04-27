@@ -45,6 +45,10 @@ struct WindowState {
   size_t height = 0;
   bool dirty = false;
   bool first_frame_seen = false;
+  // Last cursor position emitted; throttle-by-pixel so we don't flood
+  // the wire at 60+ events/sec when the user just sweeps the mouse.
+  double last_cursor_x = -1e9;
+  double last_cursor_y = -1e9;
   // Latest scene JSON received from the socket; sent to the engine from the
   // main loop. Kept around so we can re-send during the brief window where
   // the Dart isolate isn't ready to receive yet.
@@ -165,6 +169,24 @@ void OnScroll(GLFWwindow* window, double dx, double dy) {
                          "{\"kind\":\"scroll\",\"x\":%.0f,\"y\":%.0f,"
                          "\"dx\":%.3f,\"dy\":%.3f}",
                          x, y, dx, dy);
+  if (n > 0) SendToClient(w, std::string(buf, static_cast<size_t>(n)));
+}
+
+void OnCursorPos(GLFWwindow* window, double x, double y) {
+  auto* w = static_cast<WindowState*>(glfwGetWindowUserPointer(window));
+  if (w == nullptr) return;
+  // Skip events with sub-pixel motion to keep the wire calm. Real moves
+  // and drags still reach R.
+  if (std::abs(x - w->last_cursor_x) < 1.0 &&
+      std::abs(y - w->last_cursor_y) < 1.0) {
+    return;
+  }
+  w->last_cursor_x = x;
+  w->last_cursor_y = y;
+  char buf[128];
+  int n = std::snprintf(buf, sizeof(buf),
+                         "{\"kind\":\"mouse_move\",\"x\":%.0f,\"y\":%.0f}",
+                         x, y);
   if (n > 0) SendToClient(w, std::string(buf, static_cast<size_t>(n)));
 }
 
@@ -324,6 +346,7 @@ int main(int argc, char** argv) {
   glfwSetWindowUserPointer(window, &ws);
   glfwSetFramebufferSizeCallback(window, OnFramebufferSize);
   glfwSetMouseButtonCallback(window, OnMouseButton);
+  glfwSetCursorPosCallback(window, OnCursorPos);
   glfwSetKeyCallback(window, OnKey);
   glfwSetCharCallback(window, OnChar);
   glfwSetScrollCallback(window, OnScroll);

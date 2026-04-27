@@ -66,6 +66,20 @@ on_mouse_up <- function(handler) {
   set_handler("mouse_up", handler)
 }
 
+#' Register a mouse-move handler
+#'
+#' `handler(x, y)` fires for cursor motion events. The daemon throttles
+#' sub-pixel motion, so events come at most once per pixel of travel.
+#' During a drag (after [slider()]'s `mouse_down` started one),
+#' `mouse_move` is consumed by the drag and this handler does not fire.
+#'
+#' @param handler function `(x, y) -> any`, or `NULL` to clear.
+#' @return `NULL`, invisibly.
+#' @export
+on_mouse_move <- function(handler) {
+  set_handler("mouse_move", handler)
+}
+
 #' Register a window-close handler
 #'
 #' Fires when the user closes the flitR window. The daemon will exit

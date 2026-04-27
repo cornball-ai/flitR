@@ -107,8 +107,9 @@ handle_event_json <- function(json) {
     key = call_handler("key", evt$key, evt$scancode, evt$action, evt$mods),
     char = call_handler("char", evt$codepoint),
     scroll = call_handler("scroll", evt$x, evt$y, evt$dx, evt$dy),
-    mouse_down = call_handler("mouse_down", evt$button, evt$x, evt$y, evt$mods),
-    mouse_up = call_handler("mouse_up", evt$button, evt$x, evt$y, evt$mods),
+    mouse_down = handle_mouse_down(evt$button, evt$x, evt$y, evt$mods),
+    mouse_up = handle_mouse_up(evt$button, evt$x, evt$y, evt$mods),
+    mouse_move = handle_mouse_move(evt$x, evt$y),
     close = call_handler("close"),
     measurement = cache_measurement(evt$text, evt$size, evt$width, evt$height),
     NULL
@@ -170,6 +171,56 @@ handle_input_char <- function(cp) {
   .flitR_env$widgets[[fid]]$input$value <- new_val
   tryCatch(w$input$on_change(new_val),
            error = function(e) message("flitR input error: ",
+                                        conditionMessage(e)))
+  invisible(NULL)
+}
+
+# Mouse press: if it lands on a draggable widget (slider), latch the
+# id into .flitR_env$drag_target so subsequent mouse_move events route
+# to it. Always also fire the global on_mouse_down handler so user
+# code sees press events too.
+handle_mouse_down <- function(button, x, y, mods) {
+  if (isTRUE(button == 0L)) {
+    for (w in .flitR_env$widgets) {
+      if (x >= w$x && x < w$x + w$w &&
+          y >= w$y && y < w$y + w$h) {
+        if (!is.null(w$slider)) {
+          .flitR_env$drag_target <- w$id
+          slider_set_from_x(w, x)
+        }
+        break
+      }
+    }
+  }
+  call_handler("mouse_down", button, x, y, mods)
+}
+
+handle_mouse_up <- function(button, x, y, mods) {
+  if (isTRUE(button == 0L)) {
+    .flitR_env$drag_target <- NULL
+  }
+  call_handler("mouse_up", button, x, y, mods)
+}
+
+handle_mouse_move <- function(x, y) {
+  tgt <- .flitR_env$drag_target
+  if (!is.null(tgt)) {
+    w <- .flitR_env$widgets[[tgt]]
+    if (!is.null(w) && !is.null(w$slider)) {
+      slider_set_from_x(w, x)
+      return(invisible(NULL))
+    }
+  }
+  call_handler("mouse_move", x, y)
+}
+
+slider_set_from_x <- function(w, click_x) {
+  s <- w$slider
+  rel <- (click_x - s$track_x) / max(1, s$track_w - s$knob_w)
+  rel <- max(0, min(1, rel))
+  new_val <- s$min + rel * (s$max - s$min)
+  tryCatch(s$on_change(new_val),
+           error = function(e) message("flitR slider error: ",
                                         conditionMessage(e)))
   invisible(NULL)
 }
