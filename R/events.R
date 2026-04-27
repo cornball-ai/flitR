@@ -35,19 +35,44 @@ button <- function(id, x, y, w, h, label,
 
 #' Run the flitR event loop
 #'
-#' Blocks the R prompt and dispatches click events from the active window
-#' to the handlers registered by [button()]. Returns when the window
-#' closes (the daemon disconnects) or you interrupt with Ctrl-C.
+#' Blocks the R prompt and dispatches events for the currently registered
+#' [app()]. Each tick: if any [state()] cell mutated since the last
+#' render, the app builder is re-evaluated and the new scene is pushed
+#' to the daemon; then we block briefly on `socketSelect()` for the next
+#' event. Returns when the window closes (daemon disconnects) or you
+#' interrupt with Ctrl-C.
+#'
+#' For a static one-shot scene, use [show()] and skip `run()`.
 #'
 #' @param timeout_s how long to block on each socket-select tick. Lower
 #'   values make Ctrl-C feel more responsive at the cost of CPU.
 #'
 #' @return Invisibly: `NULL`.
 #' @export
-run <- function(timeout_s = 0.1) {
+run <- function(timeout_s = 0.05) {
+  if (is.null(.flitR_env$app_builder)) {
+    stop("no app registered; call app(function() scene(...)) first",
+         call. = FALSE)
+  }
   conn <- ensure_window()
   on.exit(message("flitR run() exited"), add = TRUE)
+
   repeat {
+    if (isTRUE(.flitR_env$dirty)) {
+      .flitR_env$dirty <- FALSE
+      # Wipe widget hit zones; the builder re-registers them as it runs.
+      .flitR_env$widgets <- list()
+      sc <- tryCatch(.flitR_env$app_builder(),
+                      error = function(e) {
+                        message("flitR app builder error: ",
+                                conditionMessage(e))
+                        NULL
+                      })
+      if (inherits(sc, "flitR_scene")) {
+        send_scene_to_conn(conn, sc)
+      }
+    }
+
     ready <- tryCatch(
       socketSelect(list(conn), timeout = timeout_s),
       error = function(e) NULL
@@ -61,6 +86,17 @@ run <- function(timeout_s = 0.1) {
 
     handle_event_json(msg)
   }
+  invisible(NULL)
+}
+
+# Pushes a scene to the daemon as a length-prefixed JSON message. Used by
+# both the interactive run() loop and the one-shot show() path.
+send_scene_to_conn <- function(conn, scene) {
+  payload <- charToRaw(to_json(unclass(scene)))
+  writeBin(as.integer(length(payload)), conn,
+           size = 4L, endian = "big")
+  writeBin(payload, conn)
+  flush(conn)
   invisible(NULL)
 }
 

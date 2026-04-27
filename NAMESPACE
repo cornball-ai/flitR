@@ -6,6 +6,8 @@ export(button)
 export(render)
 export(show)
 export(run)
+export(state)
+export(app)
 export(close_window)
 
 importFrom(grDevices, col2rgb)
