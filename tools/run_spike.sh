@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs the Phase 0 embedder spike: builds the Dart shim and the C++
-# embedder, then renders one frame to spike_output/frame.png.
+# Builds the Dart shim and the C++ embedder, then renders a small test
+# scene to spike_output/frame.png as an end-to-end smoke check.
 
 set -euo pipefail
 
@@ -19,4 +19,19 @@ cmake --build embedder/build -j >/dev/null
 mkdir -p spike_output/assets
 cp shim/build/kernel_blob.bin spike_output/assets/kernel_blob.bin
 
-embedder/build/flitR_spike spike_output/assets "${ICU}" spike_output/frame.png
+cat > spike_output/scene.json <<'JSON'
+{
+  "width": 600,
+  "height": 400,
+  "ops": [
+    {"op": "clear", "color": "#FFFFFFFF"},
+    {"op": "rect",  "x": 30, "y": 30,  "w": 200, "h": 100, "color": "#FF8800FF"},
+    {"op": "rect",  "x": 280,"y": 80,  "w": 150, "h": 200, "color": "#3366CCFF"},
+    {"op": "text",  "x": 30, "y": 200, "text": "flitR spike",
+                    "size": 28, "color": "#222222FF"}
+  ]
+}
+JSON
+
+embedder/build/flitR_spike spike_output/scene.json spike_output/assets \
+  "${ICU}" spike_output/frame.png

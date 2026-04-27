@@ -43,13 +43,13 @@ engine_paths <- function() {
   if (!nzchar(bin)) {
     bin <- find_first(c(
       file.path(getwd(), "embedder", "build", "flitR_spike"),
-      "/home/troy/tinyverse/flitR/embedder/build/flitR_spike"
+      path.expand("~/flitR/embedder/build/flitR_spike")
     ))
   }
   if (!nzchar(assets)) {
     assets <- find_first(c(
       file.path(getwd(), "shim", "build"),
-      "/home/troy/tinyverse/flitR/shim/build"
+      path.expand("~/flitR/shim/build")
     ), kind = "dir")
   }
   if (!nzchar(icu)) {
