@@ -3,5 +3,6 @@ export(clear)
 export(rect)
 export(text)
 export(render)
+export(show)
 
 importFrom(grDevices, col2rgb)

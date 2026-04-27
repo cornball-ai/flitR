@@ -1,16 +1,17 @@
-// flitR Phase 0 spike (windowed): GLFW + OpenGL Flutter Engine embedder.
+// flitR Phase 0/2 windowed embedder, software-render + GL blit edition.
 //
-// Status: NOT WORKING. Crashes inside GrGLExtensions::init with both the
-// rasterizer and io threads racing on GL context setup (see backtrace in
-// the original commit message). Needs either a custom task runner that
-// funnels engine work onto a single thread, or a software-render + main-
-// thread texture-blit path. Kept in the tree because the GLFW + embedder
-// scaffolding is reusable; revisit once the threading model is decided.
+// Engine runs in software mode and writes BGRA buffers to a staging area on
+// its render thread. The main thread owns the GLFW window and the only GL
+// context, polls events, and blits the latest buffer to the screen with
+// glDrawPixels. Engine threads never touch GL, which sidesteps the
+// GrGLExtensions::init race we hit when handing GL contexts to the engine.
+//
+// usage: flitR_window <scene_json> <assets_dir> <icu_data>
 
 #include "flutter_embedder.h"
 
+#include <GL/gl.h>
 #include <GLFW/glfw3.h>
-#include <X11/Xlib.h>
 
 #include <atomic>
 #include <chrono>
@@ -18,77 +19,120 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <mutex>
+#include <sstream>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace {
 
-struct EmbedderContext {
+struct WindowState {
+  std::mutex mu;
+  std::vector<uint8_t> staging;  // BGRA pixels straight from the engine
+  size_t width = 0;
+  size_t height = 0;
+  bool dirty = false;
   GLFWwindow* window = nullptr;
-  GLFWwindow* resource_window = nullptr;
   FlutterEngine engine = nullptr;
 };
 
-bool MakeCurrent(void* user_data) {
-  glfwMakeContextCurrent(static_cast<EmbedderContext*>(user_data)->window);
-  return true;
-}
-
-bool ClearCurrent(void* /*user_data*/) {
-  glfwMakeContextCurrent(nullptr);
-  return true;
-}
-
-bool Present(void* user_data) {
-  glfwSwapBuffers(static_cast<EmbedderContext*>(user_data)->window);
-  return true;
-}
-
-uint32_t FboCallback(void* /*user_data*/) {
-  return 0;  // default framebuffer
-}
-
-bool MakeResourceCurrent(void* user_data) {
-  glfwMakeContextCurrent(
-      static_cast<EmbedderContext*>(user_data)->resource_window);
-  return true;
-}
-
-void* GlProcResolver(void* /*user_data*/, const char* name) {
-  return reinterpret_cast<void*>(glfwGetProcAddress(name));
-}
-
-void OnFramebufferSize(GLFWwindow* window, int width, int height) {
-  auto* ctx = static_cast<EmbedderContext*>(glfwGetWindowUserPointer(window));
-  if (ctx == nullptr || ctx->engine == nullptr) {
-    return;
+bool SoftwareSurfacePresent(void* user_data,
+                             const void* allocation,
+                             size_t row_bytes,
+                             size_t height) {
+  auto* w = static_cast<WindowState*>(user_data);
+  const auto* src = static_cast<const uint8_t*>(allocation);
+  {
+    std::lock_guard<std::mutex> lock(w->mu);
+    w->staging.assign(src, src + row_bytes * height);
+    w->width = row_bytes / 4;
+    w->height = height;
+    w->dirty = true;
   }
+  // Kick the main thread out of glfwWaitEvents so it blits without waiting
+  // for an unrelated input event.
+  glfwPostEmptyEvent();
+  return true;
+}
+
+void SendWindowMetrics(WindowState* w) {
+  int fb_w = 0;
+  int fb_h = 0;
+  glfwGetFramebufferSize(w->window, &fb_w, &fb_h);
   FlutterWindowMetricsEvent metrics = {};
   metrics.struct_size = sizeof(FlutterWindowMetricsEvent);
-  metrics.width = static_cast<size_t>(width);
-  metrics.height = static_cast<size_t>(height);
+  metrics.width = static_cast<size_t>(fb_w);
+  metrics.height = static_cast<size_t>(fb_h);
   metrics.pixel_ratio = 1.0;
-  FlutterEngineSendWindowMetricsEvent(ctx->engine, &metrics);
+  FlutterEngineSendWindowMetricsEvent(w->engine, &metrics);
+}
+
+void OnFramebufferSize(GLFWwindow* window, int /*width*/, int /*height*/) {
+  auto* w = static_cast<WindowState*>(glfwGetWindowUserPointer(window));
+  if (w == nullptr || w->engine == nullptr) return;
+  SendWindowMetrics(w);
 }
 
 void OnGlfwError(int code, const char* description) {
   std::fprintf(stderr, "GLFW error %d: %s\n", code, description);
 }
 
+std::string ReadFile(const std::string& path) {
+  std::ifstream in(path, std::ios::binary);
+  std::ostringstream ss;
+  ss << in.rdbuf();
+  return ss.str();
+}
+
+// Quick-and-dirty width/height sniffer so the window opens at the scene's
+// declared size. Real JSON parsing would be cleaner, but the wire format is
+// our own and we control its shape; revisit when scenes get nested.
+struct SceneSize {
+  int width = 800;
+  int height = 600;
+};
+
+SceneSize SniffSize(const std::string& json) {
+  SceneSize s;
+  auto find = [&](const char* key, int& out) {
+    const std::string needle = std::string("\"") + key + "\"";
+    size_t pos = json.find(needle);
+    if (pos == std::string::npos) return;
+    pos = json.find(':', pos);
+    if (pos == std::string::npos) return;
+    ++pos;
+    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t')) ++pos;
+    char* end = nullptr;
+    const double v = std::strtod(json.c_str() + pos, &end);
+    if (end != json.c_str() + pos && v > 0) out = static_cast<int>(v);
+  };
+  find("width", s.width);
+  find("height", s.height);
+  return s;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc < 3) {
-    std::fprintf(stderr, "usage: %s <assets_dir> <icu_data_path>\n", argv[0]);
+  if (argc < 4) {
+    std::fprintf(stderr,
+                 "usage: %s <scene_json> <assets_dir> <icu_data>\n",
+                 argv[0]);
     return 64;
   }
 
-  const std::string assets_path = argv[1];
-  const std::string icu_data_path = argv[2];
+  const std::string scene_json_path = argv[1];
+  const std::string assets_path = argv[2];
+  const std::string icu_data_path = argv[3];
 
-  // X11 needs explicit thread-init before any GLFW/X calls if we want the
-  // engine's render thread to share GL context with main thread safely.
-  XInitThreads();
+  const std::string scene_json = ReadFile(scene_json_path);
+  if (scene_json.empty()) {
+    std::fprintf(stderr, "Failed to read scene JSON: %s\n",
+                 scene_json_path.c_str());
+    return 1;
+  }
 
   glfwSetErrorCallback(OnGlfwError);
   if (!glfwInit()) {
@@ -96,54 +140,29 @@ int main(int argc, char** argv) {
     return 1;
   }
 
-  glfwWindowHint(GLFW_CLIENT_API, GLFW_OPENGL_API);
-  glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-  glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-  glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-  glfwWindowHint(GLFW_VISIBLE, GLFW_TRUE);
+  const SceneSize size = SniffSize(scene_json);
 
+  // Default GL profile (compatibility) so glDrawPixels is available.
+  glfwWindowHint(GLFW_VISIBLE, GLFW_TRUE);
   GLFWwindow* window =
-      glfwCreateWindow(800, 600, "flitR Phase 0", nullptr, nullptr);
+      glfwCreateWindow(size.width, size.height, "flitR", nullptr, nullptr);
   if (window == nullptr) {
     std::fprintf(stderr, "glfwCreateWindow failed\n");
     glfwTerminate();
     return 1;
   }
-
-  // Hidden 1x1 window for the resource context. Shares its GL state with the
-  // main window so the engine can do async texture uploads from a background
-  // thread while the render thread holds the main context.
-  glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-  GLFWwindow* resource_window =
-      glfwCreateWindow(1, 1, "flitR-resource", nullptr, window);
-  glfwWindowHint(GLFW_VISIBLE, GLFW_TRUE);
-  if (resource_window == nullptr) {
-    std::fprintf(stderr, "glfwCreateWindow (resource) failed\n");
-    glfwDestroyWindow(window);
-    glfwTerminate();
-    return 1;
-  }
-
-  // Release the context on the main thread so the engine render thread can
-  // claim it via the make_current callback.
   glfwMakeContextCurrent(window);
-  glfwMakeContextCurrent(nullptr);
+  glfwSwapInterval(1);
 
-  EmbedderContext ctx;
-  ctx.window = window;
-  ctx.resource_window = resource_window;
-  glfwSetWindowUserPointer(window, &ctx);
+  WindowState ws;
+  ws.window = window;
+  glfwSetWindowUserPointer(window, &ws);
   glfwSetFramebufferSizeCallback(window, OnFramebufferSize);
 
   FlutterRendererConfig renderer = {};
-  renderer.type = kOpenGL;
-  renderer.open_gl.struct_size = sizeof(FlutterOpenGLRendererConfig);
-  renderer.open_gl.make_current = MakeCurrent;
-  renderer.open_gl.clear_current = ClearCurrent;
-  renderer.open_gl.present = Present;
-  renderer.open_gl.fbo_callback = FboCallback;
-  renderer.open_gl.make_resource_current = MakeResourceCurrent;
-  renderer.open_gl.gl_proc_resolver = GlProcResolver;
+  renderer.type = kSoftware;
+  renderer.software.struct_size = sizeof(FlutterSoftwareRendererConfig);
+  renderer.software.surface_present_callback = SoftwareSurfacePresent;
 
   FlutterProjectArgs args = {};
   args.struct_size = sizeof(FlutterProjectArgs);
@@ -151,26 +170,81 @@ int main(int argc, char** argv) {
   args.icu_data_path = icu_data_path.c_str();
 
   FlutterEngineResult result = FlutterEngineRun(FLUTTER_ENGINE_VERSION,
-                                                 &renderer, &args, &ctx,
-                                                 &ctx.engine);
-  if (result != kSuccess || ctx.engine == nullptr) {
+                                                 &renderer, &args, &ws,
+                                                 &ws.engine);
+  if (result != kSuccess || ws.engine == nullptr) {
     std::fprintf(stderr, "FlutterEngineRun failed: %d\n", result);
     glfwDestroyWindow(window);
     glfwTerminate();
     return 1;
   }
+  SendWindowMetrics(&ws);
 
-  int fb_w = 0;
-  int fb_h = 0;
-  glfwGetFramebufferSize(window, &fb_w, &fb_h);
-  OnFramebufferSize(window, fb_w, fb_h);
+  FlutterPlatformMessage msg = {};
+  msg.struct_size = sizeof(FlutterPlatformMessage);
+  msg.channel = "flitR/scene";
+  msg.message = reinterpret_cast<const uint8_t*>(scene_json.data());
+  msg.message_size = scene_json.size();
+
+  bool first_frame_seen = false;
+  auto last_send = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+  std::vector<uint8_t> last_pixels;
+  size_t last_w = 0;
+  size_t last_h = 0;
 
   while (!glfwWindowShouldClose(window)) {
+    if (!first_frame_seen) {
+      const auto now = std::chrono::steady_clock::now();
+      if (now - last_send >= std::chrono::milliseconds(50)) {
+        FlutterEngineSendPlatformMessage(ws.engine, &msg);
+        last_send = now;
+      }
+    }
+
     glfwWaitEventsTimeout(0.016);
+
+    bool have_new = false;
+    {
+      std::lock_guard<std::mutex> lock(ws.mu);
+      if (ws.dirty) {
+        last_pixels = std::move(ws.staging);
+        ws.staging.clear();
+        last_w = ws.width;
+        last_h = ws.height;
+        ws.dirty = false;
+        have_new = true;
+        first_frame_seen = true;
+      }
+    }
+
+    int fb_w = 0;
+    int fb_h = 0;
+    glfwGetFramebufferSize(window, &fb_w, &fb_h);
+    glViewport(0, 0, fb_w, fb_h);
+
+    if (last_pixels.empty()) {
+      // Pre-frame: a visible color makes it obvious if the window is alive
+      // but the engine hasn't delivered yet.
+      glClearColor(0.05f, 0.05f, 0.10f, 1.0f);
+      glClear(GL_COLOR_BUFFER_BIT);
+    } else {
+      glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+      glClear(GL_COLOR_BUFFER_BIT);
+      // glDrawPixels draws bottom-up by default; flip Y via PixelZoom and
+      // raster-pos at the top-left of clip space.
+      glPixelZoom(1.0f, -1.0f);
+      glRasterPos2f(-1.0f, 1.0f);
+      glDrawPixels(static_cast<GLsizei>(last_w),
+                   static_cast<GLsizei>(last_h),
+                   GL_BGRA,
+                   GL_UNSIGNED_BYTE,
+                   last_pixels.data());
+      (void)have_new;
+    }
+    glfwSwapBuffers(window);
   }
 
-  FlutterEngineShutdown(ctx.engine);
-  glfwDestroyWindow(resource_window);
+  FlutterEngineShutdown(ws.engine);
   glfwDestroyWindow(window);
   glfwTerminate();
   return 0;
