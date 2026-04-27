@@ -1,21 +1,37 @@
 #' Build a scene
 #'
 #' A scene is a flat list of draw operations rendered in order onto a canvas
-#' of the given size.
+#' of the given size. Compound widgets like [button()] return a list of ops
+#' rather than one op; the scene flattens those out.
 #'
-#' @param ... draw operations (see [rect()], [text()], [clear()])
+#' @param ... draw operations or compound widgets
 #' @param width,height canvas size in logical pixels
 #'
-#' @return A `flitR_scene` object suitable for [render()].
+#' @return A `flitR_scene` object suitable for [render()] or [show()].
 #' @export
 scene <- function(..., width = 800, height = 600) {
-  ops <- list(...)
+  ops <- flatten_ops(list(...))
   structure(
     list(width = as.numeric(width),
          height = as.numeric(height),
          ops = ops),
     class = "flitR_scene"
   )
+}
+
+# Walks a list of mixed ops and compound widgets, returning a flat list of
+# ops (each a named list with an "op" field).
+flatten_ops <- function(items) {
+  out <- list()
+  for (item in items) {
+    if (is.list(item) && !is.null(item$op)) {
+      out[[length(out) + 1L]] <- item
+    } else if (is.list(item)) {
+      sub <- flatten_ops(item)
+      out <- c(out, sub)
+    }
+  }
+  out
 }
 
 #' Draw operations

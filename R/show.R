@@ -9,6 +9,7 @@
 #   the child PID.
 
 .flitR_env <- new.env(parent = emptyenv())
+.flitR_env$widgets <- list()
 
 #' Show a scene in the persistent flitR window
 #'
@@ -79,19 +80,24 @@ spawn_window <- function() {
   }
 
   port_file <- tempfile(pattern = "flitR-", fileext = ".port")
+  daemon_log <- Sys.getenv("FLITR_DAEMON_LOG", "")
   system2(bin,
           args = c(shQuote(paths$assets),
                     shQuote(paths$icu),
                     shQuote(port_file)),
-          wait = FALSE, stdout = NULL, stderr = NULL)
+          wait = FALSE,
+          stdout = if (nzchar(daemon_log)) daemon_log else NULL,
+          stderr = if (nzchar(daemon_log)) daemon_log else NULL)
 
   port <- wait_for_port(port_file, timeout_s = 5)
   if (is.null(port)) {
     stop("flitR_window did not write port file in time", call. = FALSE)
   }
 
+  # "a+b" = append + read + binary, i.e. bidirectional. Outbound carries
+  # scenes from R; inbound carries events from the daemon.
   conn <- socketConnection(host = "127.0.0.1", port = port,
-                            open = "wb", blocking = TRUE,
+                            open = "a+b", blocking = TRUE,
                             server = FALSE, timeout = 30)
   .flitR_env$conn <- conn
   conn

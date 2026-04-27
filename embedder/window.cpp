@@ -55,7 +55,24 @@ struct WindowState {
   FlutterEngine engine = nullptr;
   // Set when the R client disconnects; main loop polls this and exits.
   std::atomic<bool> client_gone{false};
+  // Outbound socket for sending events back to R. Guarded by client_mu.
+  std::mutex client_mu;
+  int client_fd = -1;
 };
+
+// Sends a length-prefixed JSON message to the connected R client. Safe to
+// call from any thread; if no client is connected the message is dropped.
+void SendToClient(WindowState* w, const std::string& json) {
+  std::lock_guard<std::mutex> lock(w->client_mu);
+  if (w->client_fd < 0) return;
+  const uint32_t len_be = htonl(static_cast<uint32_t>(json.size()));
+  if (::send(w->client_fd, &len_be, sizeof(len_be), MSG_NOSIGNAL) !=
+          static_cast<ssize_t>(sizeof(len_be)) ||
+      ::send(w->client_fd, json.data(), json.size(), MSG_NOSIGNAL) !=
+          static_cast<ssize_t>(json.size())) {
+    // Client died mid-write; let HandleClient discover it on its read loop.
+  }
+}
 
 bool SoftwareSurfacePresent(void* user_data,
                              const void* allocation,
@@ -93,6 +110,21 @@ void OnFramebufferSize(GLFWwindow* window, int /*width*/, int /*height*/) {
   SendWindowMetrics(w);
 }
 
+void OnMouseButton(GLFWwindow* window, int button, int action, int /*mods*/) {
+  if (action != GLFW_PRESS) return;
+  if (button != GLFW_MOUSE_BUTTON_LEFT) return;
+  auto* w = static_cast<WindowState*>(glfwGetWindowUserPointer(window));
+  if (w == nullptr) return;
+  double x = 0;
+  double y = 0;
+  glfwGetCursorPos(window, &x, &y);
+  char buf[128];
+  const int n = std::snprintf(buf, sizeof(buf),
+                              "{\"kind\":\"click\",\"x\":%.0f,\"y\":%.0f}",
+                              x, y);
+  if (n > 0) SendToClient(w, std::string(buf, static_cast<size_t>(n)));
+}
+
 void OnGlfwError(int code, const char* description) {
   std::fprintf(stderr, "GLFW error %d: %s\n", code, description);
 }
@@ -113,6 +145,10 @@ bool ReadAll(int fd, void* buf, size_t n) {
 }
 
 void HandleClient(int client_fd, WindowState* w, std::atomic<bool>* stop) {
+  {
+    std::lock_guard<std::mutex> lock(w->client_mu);
+    w->client_fd = client_fd;
+  }
   while (!stop->load(std::memory_order_relaxed)) {
     uint32_t len_be = 0;
     if (!ReadAll(client_fd, &len_be, sizeof(len_be))) break;
@@ -128,6 +164,10 @@ void HandleClient(int client_fd, WindowState* w, std::atomic<bool>* stop) {
       w->first_frame_seen = false;  // new scene → wait for its first frame
     }
     glfwPostEmptyEvent();
+  }
+  {
+    std::lock_guard<std::mutex> lock(w->client_mu);
+    w->client_fd = -1;
   }
   // R disconnected. Tell the main loop to exit so the daemon doesn't hang
   // on around after its only client.
@@ -207,6 +247,8 @@ int main(int argc, char** argv) {
   ws.window = window;
   glfwSetWindowUserPointer(window, &ws);
   glfwSetFramebufferSizeCallback(window, OnFramebufferSize);
+  glfwSetMouseButtonCallback(window, OnMouseButton);
+  glfwFocusWindow(window);
 
   FlutterRendererConfig renderer = {};
   renderer.type = kSoftware;
