@@ -1,0 +1,6 @@
+^\.git$
+^\.gitignore$
+^\.github$
+^CLAUDE\.md$
+^README\.Rmd$
+^plan\.md$
