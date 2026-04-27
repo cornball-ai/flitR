@@ -4,3 +4,8 @@
 ^CLAUDE\.md$
 ^README\.Rmd$
 ^plan\.md$
+^third_party$
+^embedder$
+^shim$
+^tools$
+^spike_output$

@@ -7,3 +7,17 @@ src/*.so
 src/*.dll
 src/symbols.rds
 inst/doc
+
+# Flutter Engine prebuilts (fetched by tools/fetch_engine.sh).
+# The LICENSE file is committed (BSD-3 attribution obligation).
+third_party/flutter_engine/libflutter_engine.so
+third_party/flutter_engine/flutter_embedder.h
+
+# Compiled Dart shim artifacts (built by tools/build_shim.sh)
+shim/build/
+
+# C++ build output
+embedder/build/
+
+# Spike output
+spike_output/
