@@ -17,6 +17,7 @@
 #include <GLFW/glfw3.h>
 
 #include <arpa/inet.h>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -37,6 +38,12 @@
 #include <vector>
 
 namespace {
+
+// Engine function table, populated via dlsym(FlutterEngineGetProcAddresses).
+// Lets us link the embedder without a copy of libflutter_engine.so present
+// at compile time -- CRAN can compile the C++ source on the user's machine,
+// the engine library lands separately via install_engine().
+FlutterEngineProcTable g_engine{};
 
 struct WindowState {
   std::mutex mu;
@@ -94,7 +101,7 @@ void PostPlatformTask(FlutterTask task, uint64_t target_time,
 }
 
 void DrainPlatformTasks(WindowState* w) {
-  const uint64_t now = FlutterEngineGetCurrentTime();
+  const uint64_t now = g_engine.GetCurrentTime();
   std::vector<FlutterTask> ready;
   {
     std::lock_guard<std::mutex> lock(w->task_mu);
@@ -109,7 +116,7 @@ void DrainPlatformTasks(WindowState* w) {
     w->tasks.erase(split, w->tasks.end());
   }
   for (auto& t : ready) {
-    FlutterEngineRunTask(w->engine, &t);
+    g_engine.RunTask(w->engine, &t);
   }
 }
 
@@ -154,7 +161,7 @@ void SendWindowMetrics(WindowState* w) {
   metrics.width = static_cast<size_t>(fb_w);
   metrics.height = static_cast<size_t>(fb_h);
   metrics.pixel_ratio = 1.0;
-  FlutterEngineSendWindowMetricsEvent(w->engine, &metrics);
+  g_engine.SendWindowMetricsEvent(w->engine, &metrics);
 }
 
 void OnFramebufferSize(GLFWwindow* window, int /*width*/, int /*height*/) {
@@ -261,7 +268,7 @@ void OnPlatformMessage(const FlutterPlatformMessage* msg, void* user_data) {
     SendToClient(w, out);
   }
   if (msg->response_handle != nullptr) {
-    FlutterEngineSendPlatformMessageResponse(w->engine, msg->response_handle,
+    g_engine.SendPlatformMessageResponse(w->engine, msg->response_handle,
                                               nullptr, 0);
   }
 }
@@ -358,15 +365,42 @@ int OpenListener(int* out_port) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc < 4) {
+  if (argc < 5) {
     std::fprintf(stderr,
-                 "usage: %s <assets_dir> <icu_data> <port_file>\n",
+                 "usage: %s <engine_lib> <assets_dir> <icu_data> <port_file>\n",
                  argv[0]);
     return 64;
   }
-  const std::string assets_path = argv[1];
-  const std::string icu_data_path = argv[2];
-  const std::string port_file = argv[3];
+  const std::string engine_lib_path = argv[1];
+  const std::string assets_path = argv[2];
+  const std::string icu_data_path = argv[3];
+  const std::string port_file = argv[4];
+
+  // Load libflutter_engine.so dynamically. We resolve a single symbol --
+  // FlutterEngineGetProcAddresses -- which fills out the table we use for
+  // every other call. Means the embedder can be compiled without the
+  // engine library present, and the user installs the engine separately
+  // via flitR::install_engine().
+  void* engine_lib = ::dlopen(engine_lib_path.c_str(), RTLD_NOW | RTLD_LOCAL);
+  if (engine_lib == nullptr) {
+    std::fprintf(stderr, "dlopen(%s) failed: %s\n",
+                 engine_lib_path.c_str(), ::dlerror());
+    return 1;
+  }
+  using GetProcsFn = FlutterEngineResult (*)(FlutterEngineProcTable*);
+  auto get_procs = reinterpret_cast<GetProcsFn>(
+      ::dlsym(engine_lib, "FlutterEngineGetProcAddresses"));
+  if (get_procs == nullptr) {
+    std::fprintf(stderr,
+                 "dlsym(FlutterEngineGetProcAddresses) failed: %s\n",
+                 ::dlerror());
+    return 1;
+  }
+  g_engine.struct_size = sizeof(FlutterEngineProcTable);
+  if (get_procs(&g_engine) != kSuccess || g_engine.Run == nullptr) {
+    std::fprintf(stderr, "FlutterEngineGetProcAddresses failed\n");
+    return 1;
+  }
 
   glfwSetErrorCallback(OnGlfwError);
   if (!glfwInit()) {
@@ -420,9 +454,9 @@ int main(int argc, char** argv) {
   args.platform_message_callback = OnPlatformMessage;
   args.custom_task_runners = &task_runners;
 
-  FlutterEngineResult result = FlutterEngineRun(FLUTTER_ENGINE_VERSION,
-                                                 &renderer, &args, &ws,
-                                                 &ws.engine);
+  FlutterEngineResult result = g_engine.Run(FLUTTER_ENGINE_VERSION,
+                                              &renderer, &args, &ws,
+                                              &ws.engine);
   if (result != kSuccess || ws.engine == nullptr) {
     std::fprintf(stderr, "FlutterEngineRun failed: %d\n", result);
     glfwDestroyWindow(window);
@@ -435,7 +469,7 @@ int main(int argc, char** argv) {
   int listen_fd = OpenListener(&port);
   if (listen_fd < 0) {
     std::fprintf(stderr, "Failed to open listener: %s\n", std::strerror(errno));
-    FlutterEngineShutdown(ws.engine);
+    g_engine.Shutdown(ws.engine);
     glfwDestroyWindow(window);
     glfwTerminate();
     return 1;
@@ -479,7 +513,7 @@ int main(int argc, char** argv) {
       msg.channel = "flitR/scene";
       msg.message = to_send.data();
       msg.message_size = to_send.size();
-      FlutterEngineSendPlatformMessage(ws.engine, &msg);
+      g_engine.SendPlatformMessage(ws.engine, &msg);
     }
 
     int fb_w = 0;
@@ -520,7 +554,8 @@ int main(int argc, char** argv) {
   if (listener.joinable()) listener.join();
   ::unlink(port_file.c_str());
 
-  FlutterEngineShutdown(ws.engine);
+  g_engine.Shutdown(ws.engine);
+  ::dlclose(engine_lib);
   glfwDestroyWindow(window);
   glfwTerminate();
   return 0;

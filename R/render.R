@@ -32,65 +32,90 @@ render <- function(scene, output = tempfile(fileext = ".png")) {
     invisible(output)
 }
 
-# Resolves the three on-disk artifacts the embedder needs.
-# Lookup order: env-var override -> installed package (inst/bin, inst/assets)
-# -> dev-tree fallback (./embedder/build, ./shim/build, ~/flitR/...).
+# Resolves the four on-disk artifacts the embedder needs:
+#   - the C++ embedder executable (compiled by R CMD INSTALL from src/)
+#   - the engine shared library (downloaded by install_engine())
+#   - the assets dir (kernel_blob.bin + icudtl.dat, downloaded too)
+#   - icudtl.dat path, used directly by the engine
+# Lookup order: env-var override -> installed package -> R_user_dir
+# (where install_engine() drops things) -> dev-tree fallback.
 engine_paths <- function() {
     bin <- Sys.getenv("FLITR_BINARY", "")
+    engine_lib <- Sys.getenv("FLITR_ENGINE_LIB", "")
     assets <- Sys.getenv("FLITR_ASSETS", "")
     icu <- Sys.getenv("FLITR_ICU", "")
 
-    # Installed package (system.file returns "" when not loadable).
+    # Embedder binary lives in inst/bin (compiled at install time).
     if (!nzchar(bin)) {
-        p <- system.file("bin", "flitR_spike", package = "flitR")
-        if (nzchar(p)) {
-            bin <- p
-        }
+        p <- system.file("bin", binary_basename(), package = "flitR")
+        if (nzchar(p)) bin <- p
+    }
+    if (!nzchar(bin)) {
+        bin <- find_first(c(
+            file.path(getwd(), "embedder", "build", "flitR_window"),
+            path.expand("~/flitR/embedder/build/flitR_window")
+        ))
+    }
+
+    # Engine .so / kernel / ICU live in R_user_dir after install_engine().
+    user_dir <- engine_install_dir()
+    if (!nzchar(engine_lib)) {
+        p <- file.path(user_dir, engine_lib_name())
+        if (file.exists(p)) engine_lib <- p
     }
     if (!nzchar(assets)) {
-        p <- system.file("assets", package = "flitR")
-        if (nzchar(p)) {
-            assets <- p
+        if (file.exists(file.path(user_dir, "kernel_blob.bin"))) {
+            assets <- user_dir
         }
     }
     if (!nzchar(icu)) {
-        p <- system.file("assets", "icudtl.dat", package = "flitR")
-        if (nzchar(p)) {
-            icu <- p
-        }
+        p <- file.path(user_dir, "icudtl.dat")
+        if (file.exists(p)) icu <- p
     }
 
-    # Dev tree fallbacks.
-    if (!nzchar(bin)) {
-        bin <- find_first(c(
-                            file.path(getwd(), "embedder", "build", "flitR_spike"),
-                            path.expand("~/flitR/embedder/build/flitR_spike")
-            ))
+    # Dev-tree fallbacks for the engine + kernel: the local third_party/
+    # extract from tools/fetch_engine.sh, plus the freshly compiled kernel.
+    if (!nzchar(engine_lib)) {
+        engine_lib <- find_first(c(
+            file.path(getwd(), "third_party", "flutter_engine",
+                       "libflutter_engine.so"),
+            path.expand("~/flitR/third_party/flutter_engine/libflutter_engine.so")
+        ))
     }
     if (!nzchar(assets)) {
         assets <- find_first(c(
-                               file.path(getwd(), "shim", "build"),
-                               path.expand("~/flitR/shim/build")
-            ), kind = "dir")
+            file.path(getwd(), "shim", "build"),
+            path.expand("~/flitR/shim/build")
+        ), kind = "dir")
     }
     if (!nzchar(icu)) {
         flutter <- Sys.getenv("FLITR_FLUTTER_SDK",
                               "~/.local/share/flitR-tools/flutter")
         flutter <- path.expand(flutter)
         icu <- file.path(flutter, "bin", "cache", "artifacts", "engine",
-                         "linux-x64", "icudtl.dat")
+                          "linux-x64", "icudtl.dat")
     }
 
-    for (nm in c("binary", "assets", "icu")) {
-        p <- get(if (nm == "binary") "bin" else nm)
-        if (!nzchar(p) || !file.exists(p)) {
-            stop(sprintf(
-                         "flitR %s not found at %s. Run ./configure or set FLITR_%s.",
-                         nm, p, toupper(nm)), call. = FALSE)
-        }
+    missing_engine <- !nzchar(engine_lib) || !file.exists(engine_lib)
+    missing_assets <- !nzchar(assets) || !dir.exists(assets) ||
+        !file.exists(file.path(assets, "kernel_blob.bin"))
+    missing_icu <- !nzchar(icu) || !file.exists(icu)
+    if (missing_engine || missing_assets || missing_icu) {
+        stop("flitR engine binaries not found. Run ",
+             "`flitR::install_engine()` once to download them.",
+             call. = FALSE)
+    }
+    if (!nzchar(bin) || !file.exists(bin)) {
+        stop("flitR embedder binary not found at ", bin, ". ",
+             "Reinstall flitR with R CMD INSTALL.", call. = FALSE)
     }
 
-    list(binary = bin, assets = assets, icu = icu)
+    list(binary = bin, engine_lib = engine_lib,
+         assets = assets, icu = icu)
+}
+
+binary_basename <- function() {
+    if (.Platform$OS.type == "windows") "flitR_window.exe" else "flitR_window"
 }
 
 find_first <- function(paths, kind = "file") {

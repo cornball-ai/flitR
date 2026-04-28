@@ -71,16 +71,13 @@ ensure_window <- function() {
 
 spawn_window <- function() {
     paths <- engine_paths()
-    bin <- file.path(dirname(paths$binary), "flitR_window")
-    if (!file.exists(bin)) {
-        stop("flitR_window binary not found at ", bin,
-             ". Build with cmake first.", call. = FALSE)
-    }
-
     port_file <- tempfile(pattern = "flitR-", fileext = ".port")
     daemon_log <- Sys.getenv("FLITR_DAEMON_LOG", "")
-    system2(bin,
-            args = c(shQuote(paths$assets), shQuote(paths$icu), shQuote(port_file)),
+    system2(paths$binary,
+            args = c(shQuote(paths$engine_lib),
+                      shQuote(paths$assets),
+                      shQuote(paths$icu),
+                      shQuote(port_file)),
             wait = FALSE,
             stdout = if (nzchar(daemon_log)) daemon_log else NULL,
             stderr = if (nzchar(daemon_log)) daemon_log else NULL)
