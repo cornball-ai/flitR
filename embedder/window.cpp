@@ -22,6 +22,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cerrno>
@@ -62,7 +63,55 @@ struct WindowState {
   // Outbound socket for sending events back to R. Guarded by client_mu.
   std::mutex client_mu;
   int client_fd = -1;
+  // Platform task runner state. Tasks queued by the engine; the main
+  // loop drains them via FlutterEngineRunTask. Without this, the
+  // platform_message_callback never fires for Dart -> host messages.
+  std::thread::id platform_thread_id;
+  std::mutex task_mu;
+  struct DeferredTask {
+    uint64_t target_time;
+    FlutterTask task;
+  };
+  std::vector<DeferredTask> tasks;
 };
+
+// Custom platform task runner: runs_task_on_current_thread_callback returns
+// true on the main thread, post_task_callback queues for the main loop to
+// drain via FlutterEngineRunTask.
+bool RunsTaskOnPlatformThread(void* user_data) {
+  auto* w = static_cast<WindowState*>(user_data);
+  return std::this_thread::get_id() == w->platform_thread_id;
+}
+
+void PostPlatformTask(FlutterTask task, uint64_t target_time,
+                       void* user_data) {
+  auto* w = static_cast<WindowState*>(user_data);
+  {
+    std::lock_guard<std::mutex> lock(w->task_mu);
+    w->tasks.push_back({target_time, task});
+  }
+  glfwPostEmptyEvent();
+}
+
+void DrainPlatformTasks(WindowState* w) {
+  const uint64_t now = FlutterEngineGetCurrentTime();
+  std::vector<FlutterTask> ready;
+  {
+    std::lock_guard<std::mutex> lock(w->task_mu);
+    auto split = std::partition(
+        w->tasks.begin(), w->tasks.end(),
+        [now](const WindowState::DeferredTask& t) {
+          return t.target_time > now;
+        });
+    for (auto it = split; it != w->tasks.end(); ++it) {
+      ready.push_back(it->task);
+    }
+    w->tasks.erase(split, w->tasks.end());
+  }
+  for (auto& t : ready) {
+    FlutterEngineRunTask(w->engine, &t);
+  }
+}
 
 // Sends a length-prefixed JSON message to the connected R client. Safe to
 // call from any thread; if no client is connected the message is dropped.
@@ -200,12 +249,6 @@ void OnWindowClose(GLFWwindow* window) {
 // per measured text op on the "flitR/measurements" channel; we re-tag
 // it as a kind="measurement" event so the host parser can route it
 // like any other event.
-//
-// NOTE: with default task runners and the current 3.41 engine, this
-// callback isn't firing -- Dart's PlatformDispatcher.sendPlatformMessage
-// queues but doesn't dispatch to the embedder. The cache infrastructure
-// in R is ready; once the engine-side path is sorted (likely via
-// custom task runners), measurements will start flowing through.
 void OnPlatformMessage(const FlutterPlatformMessage* msg, void* user_data) {
   auto* w = static_cast<WindowState*>(user_data);
   if (msg == nullptr || msg->channel == nullptr) return;
@@ -343,6 +386,7 @@ int main(int argc, char** argv) {
 
   WindowState ws;
   ws.window = window;
+  ws.platform_thread_id = std::this_thread::get_id();
   glfwSetWindowUserPointer(window, &ws);
   glfwSetFramebufferSizeCallback(window, OnFramebufferSize);
   glfwSetMouseButtonCallback(window, OnMouseButton);
@@ -358,11 +402,23 @@ int main(int argc, char** argv) {
   renderer.software.struct_size = sizeof(FlutterSoftwareRendererConfig);
   renderer.software.surface_present_callback = SoftwareSurfacePresent;
 
+  FlutterTaskRunnerDescription platform_runner = {};
+  platform_runner.struct_size = sizeof(FlutterTaskRunnerDescription);
+  platform_runner.user_data = &ws;
+  platform_runner.runs_task_on_current_thread_callback =
+      RunsTaskOnPlatformThread;
+  platform_runner.post_task_callback = PostPlatformTask;
+  platform_runner.identifier = 1;
+  FlutterCustomTaskRunners task_runners = {};
+  task_runners.struct_size = sizeof(FlutterCustomTaskRunners);
+  task_runners.platform_task_runner = &platform_runner;
+
   FlutterProjectArgs args = {};
   args.struct_size = sizeof(FlutterProjectArgs);
   args.assets_path = assets_path.c_str();
   args.icu_data_path = icu_data_path.c_str();
   args.platform_message_callback = OnPlatformMessage;
+  args.custom_task_runners = &task_runners;
 
   FlutterEngineResult result = FlutterEngineRun(FLUTTER_ENGINE_VERSION,
                                                  &renderer, &args, &ws,
@@ -395,6 +451,7 @@ int main(int argc, char** argv) {
   while (!glfwWindowShouldClose(window) &&
          !ws.client_gone.load(std::memory_order_relaxed)) {
     glfwWaitEventsTimeout(0.016);
+    DrainPlatformTasks(&ws);
 
     // Forward the latest pending scene to the engine on the platform
     // (main) thread. Re-send periodically until the first frame for that
