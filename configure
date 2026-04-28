@@ -8,6 +8,16 @@ set -eu
 
 REPO_ROOT="$(cd "$(dirname "$0")" && pwd)"
 
+# If inst/ is already populated (e.g. shipped pre-built in the source
+# tarball), skip the heavy build. Lets R CMD check run on machines
+# without the Flutter SDK or compile toolchain.
+if [ -x "${REPO_ROOT}/inst/bin/flitR_window" ] && \
+   [ -f "${REPO_ROOT}/inst/assets/kernel_blob.bin" ] && \
+   [ -f "${REPO_ROOT}/inst/assets/icudtl.dat" ]; then
+  echo "flitR configure: inst/ already populated, skipping build."
+  exit 0
+fi
+
 if [ -z "${FLITR_FLUTTER_SDK:-}" ]; then
   FLITR_FLUTTER_SDK="${HOME}/.local/share/flitR-tools/flutter"
 fi

@@ -19,16 +19,16 @@
 #' }
 #' @export
 state <- function(initial) {
-  v <- initial
-  function(new_value) {
-    if (missing(new_value)) {
-      v
-    } else {
-      v <<- new_value
-      .flitR_env$dirty <- TRUE
-      invisible(new_value)
+    v <- initial
+    function(new_value) {
+        if (missing(new_value)) {
+            v
+        } else {
+            v <<- new_value
+            .flitR_env$dirty <- TRUE
+            invisible(new_value)
+        }
     }
-  }
 }
 
 #' Register a scene-builder for the active app
@@ -40,11 +40,12 @@ state <- function(initial) {
 #' @return `NULL`, invisibly.
 #' @export
 app <- function(builder) {
-  if (!is.function(builder)) {
-    stop("app() expects a zero-arg function returning a scene",
-         call. = FALSE)
-  }
-  .flitR_env$app_builder <- builder
-  .flitR_env$dirty <- TRUE  # force the initial render
-  invisible(NULL)
+    if (!is.function(builder)) {
+        stop("app() expects a zero-arg function returning a scene",
+             call. = FALSE)
+    }
+    .flitR_env$app_builder <- builder
+    .flitR_env$dirty <- TRUE # force the initial render
+    invisible(NULL)
 }
+

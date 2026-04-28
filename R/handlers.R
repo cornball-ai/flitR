@@ -17,7 +17,7 @@
 #' @return `NULL`, invisibly.
 #' @export
 on_key <- function(handler) {
-  set_handler("key", handler)
+    set_handler("key", handler)
 }
 
 #' Register a text-input handler
@@ -29,7 +29,7 @@ on_key <- function(handler) {
 #' @return `NULL`, invisibly.
 #' @export
 on_char <- function(handler) {
-  set_handler("char", handler)
+    set_handler("char", handler)
 }
 
 #' Register a scroll handler
@@ -42,28 +42,33 @@ on_char <- function(handler) {
 #' @return `NULL`, invisibly.
 #' @export
 on_scroll <- function(handler) {
-  set_handler("scroll", handler)
+    set_handler("scroll", handler)
 }
 
-#' Register handlers for raw mouse press / release
+#' Register a mouse-press handler
 #'
-#' These fire on every press and release for any button, including the
-#' left button (which also fires `click` for [button()] hit-testing).
-#' Use them for drags, chords, or right-click menus.
+#' Fires on every mouse-button press (including the left button, which
+#' also fires `click` for [button()] hit-testing). Use for drags,
+#' chords, or right-click menus.
 #'
 #' @param handler function `(button, x, y, mods) -> any`, or `NULL` to
 #'   clear. `button` is 0=left, 1=right, 2=middle.
 #' @return `NULL`, invisibly.
-#' @name on_mouse
 #' @export
 on_mouse_down <- function(handler) {
-  set_handler("mouse_down", handler)
+    set_handler("mouse_down", handler)
 }
 
-#' @rdname on_mouse
+#' Register a mouse-release handler
+#'
+#' Fires on every mouse-button release. Pair with [on_mouse_down()] for
+#' drags or chords.
+#'
+#' @inheritParams on_mouse_down
+#' @return `NULL`, invisibly.
 #' @export
 on_mouse_up <- function(handler) {
-  set_handler("mouse_up", handler)
+    set_handler("mouse_up", handler)
 }
 
 #' Register a mouse-move handler
@@ -77,7 +82,7 @@ on_mouse_up <- function(handler) {
 #' @return `NULL`, invisibly.
 #' @export
 on_mouse_move <- function(handler) {
-  set_handler("mouse_move", handler)
+    set_handler("mouse_move", handler)
 }
 
 #' Register a window-close handler
@@ -89,17 +94,20 @@ on_mouse_move <- function(handler) {
 #' @return `NULL`, invisibly.
 #' @export
 on_close <- function(handler) {
-  set_handler("close", handler)
+    set_handler("close", handler)
 }
 
 set_handler <- function(kind, handler) {
-  if (is.null(.flitR_env$handlers)) .flitR_env$handlers <- list()
-  if (is.null(handler)) {
-    .flitR_env$handlers[[kind]] <- NULL
-  } else if (is.function(handler)) {
-    .flitR_env$handlers[[kind]] <- handler
-  } else {
-    stop("handler must be a function or NULL", call. = FALSE)
-  }
-  invisible(NULL)
+    if (is.null(.flitR_env$handlers)) {
+        .flitR_env$handlers <- list()
+    }
+    if (is.null(handler)) {
+        .flitR_env$handlers[[kind]] <- NULL
+    } else if (is.function(handler)) {
+        .flitR_env$handlers[[kind]] <- handler
+    } else {
+        stop("handler must be a function or NULL", call. = FALSE)
+    }
+    invisible(NULL)
 }
+

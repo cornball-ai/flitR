@@ -22,30 +22,29 @@
 #' @return The scene, invisibly.
 #' @export
 show <- function(scene) {
-  if (!inherits(scene, "flitR_scene")) {
-    stop("scene must be a flitR_scene from scene()", call. = FALSE)
-  }
-  payload <- charToRaw(jsonlite::toJSON(unclass(scene), auto_unbox = TRUE))
+    if (!inherits(scene, "flitR_scene")) {
+        stop("scene must be a flitR_scene from scene()", call. = FALSE)
+    }
+    payload <- charToRaw(jsonlite::toJSON(unclass(scene), auto_unbox = TRUE))
 
-  send <- function(conn) {
-    writeBin(as.integer(length(payload)), conn,
-             size = 4L, endian = "big")
-    writeBin(payload, conn)
-    flush(conn)
-  }
+    send <- function(conn) {
+        writeBin(as.integer(length(payload)), conn, size = 4L, endian = "big")
+        writeBin(payload, conn)
+        flush(conn)
+    }
 
-  conn <- ensure_window()
-  ok <- tryCatch({ send(conn); TRUE },
-                  error = function(e) FALSE,
-                  warning = function(w) FALSE)
-  if (!ok) {
-    # Daemon probably exited (window closed). Spawn a fresh one and retry
-    # exactly once.
-    close_window()
     conn <- ensure_window()
-    send(conn)
-  }
-  invisible(scene)
+    ok <- tryCatch({ send(conn) ; TRUE },
+                   error = function(e) FALSE,
+                   warning = function(w) FALSE)
+    if (!ok) {
+        # Daemon probably exited (window closed). Spawn a fresh one and retry
+        # exactly once.
+        close_window()
+        conn <- ensure_window()
+        send(conn)
+    }
+    invisible(scene)
 }
 
 #' Close the flitR window
@@ -54,71 +53,71 @@ show <- function(scene) {
 #' own. Called automatically on package unload.
 #' @export
 close_window <- function() {
-  conn <- .flitR_env$conn
-  if (!is.null(conn)) {
-    try(close(conn), silent = TRUE)
-    .flitR_env$conn <- NULL
-  }
-  invisible(NULL)
+    conn <- .flitR_env$conn
+    if (!is.null(conn)) {
+        try(close(conn), silent = TRUE)
+        .flitR_env$conn <- NULL
+    }
+    invisible(NULL)
 }
 
 ensure_window <- function() {
-  conn <- .flitR_env$conn
-  if (!is.null(conn) &&
-      tryCatch(isOpen(conn), error = function(e) FALSE)) {
-    return(conn)
-  }
-  spawn_window()
+    conn <- .flitR_env$conn
+    if (!is.null(conn) && tryCatch(isOpen(conn), error = function(e) FALSE)) {
+        return(conn)
+    }
+    spawn_window()
 }
 
 spawn_window <- function() {
-  paths <- engine_paths()
-  bin <- file.path(dirname(paths$binary), "flitR_window")
-  if (!file.exists(bin)) {
-    stop("flitR_window binary not found at ", bin,
-         ". Build with cmake first.", call. = FALSE)
-  }
+    paths <- engine_paths()
+    bin <- file.path(dirname(paths$binary), "flitR_window")
+    if (!file.exists(bin)) {
+        stop("flitR_window binary not found at ", bin,
+             ". Build with cmake first.", call. = FALSE)
+    }
 
-  port_file <- tempfile(pattern = "flitR-", fileext = ".port")
-  daemon_log <- Sys.getenv("FLITR_DAEMON_LOG", "")
-  system2(bin,
-          args = c(shQuote(paths$assets),
-                    shQuote(paths$icu),
-                    shQuote(port_file)),
-          wait = FALSE,
-          stdout = if (nzchar(daemon_log)) daemon_log else NULL,
-          stderr = if (nzchar(daemon_log)) daemon_log else NULL)
+    port_file <- tempfile(pattern = "flitR-", fileext = ".port")
+    daemon_log <- Sys.getenv("FLITR_DAEMON_LOG", "")
+    system2(bin,
+            args = c(shQuote(paths$assets), shQuote(paths$icu), shQuote(port_file)),
+            wait = FALSE,
+            stdout = if (nzchar(daemon_log)) daemon_log else NULL,
+            stderr = if (nzchar(daemon_log)) daemon_log else NULL)
 
-  port <- wait_for_port(port_file, timeout_s = 5)
-  if (is.null(port)) {
-    stop("flitR_window did not write port file in time", call. = FALSE)
-  }
+    port <- wait_for_port(port_file, timeout_s = 5)
+    if (is.null(port)) {
+        stop("flitR_window did not write port file in time", call. = FALSE)
+    }
 
-  # "a+b" = append + read + binary, i.e. bidirectional. Outbound carries
-  # scenes from R; inbound carries events from the daemon.
-  conn <- socketConnection(host = "127.0.0.1", port = port,
-                            open = "a+b", blocking = TRUE,
-                            server = FALSE, timeout = 30)
-  .flitR_env$conn <- conn
-  conn
+    # "a+b" = append + read + binary, i.e. bidirectional. Outbound carries
+    # scenes from R; inbound carries events from the daemon.
+    conn <- socketConnection(host = "127.0.0.1", port = port,
+                             open = "a+b", blocking = TRUE,
+                             server = FALSE, timeout = 30)
+    .flitR_env$conn <- conn
+    conn
 }
 
 wait_for_port <- function(path, timeout_s) {
-  deadline <- Sys.time() + timeout_s
-  while (Sys.time() < deadline) {
-    if (file.exists(path)) {
-      txt <- tryCatch(readLines(path, n = 1, warn = FALSE),
-                       error = function(e) character())
-      if (length(txt) >= 1L) {
-        port <- suppressWarnings(as.integer(txt[1L]))
-        if (!is.na(port) && port > 0L) return(port)
-      }
+    deadline <- Sys.time() + timeout_s
+    while (Sys.time() < deadline) {
+        if (file.exists(path)) {
+            txt <- tryCatch(readLines(path, n = 1, warn = FALSE),
+                            error = function(e) character())
+            if (length(txt) >= 1L) {
+                port <- suppressWarnings(as.integer(txt[1L]))
+                if (!is.na(port) && port > 0L) {
+                    return(port)
+                }
+            }
+        }
+        Sys.sleep(0.02)
     }
-    Sys.sleep(0.02)
-  }
-  NULL
+    NULL
 }
 
 .onUnload <- function(libpath) {
-  try(close_window(), silent = TRUE)
+    try(close_window(), silent = TRUE)
 }
+

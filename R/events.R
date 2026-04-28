@@ -18,69 +18,78 @@
 #' @return Invisibly: `NULL`.
 #' @export
 run <- function(timeout_s = 0.05) {
-  if (is.null(.flitR_env$app_builder)) {
-    stop("no app registered; call app(function() scene(...)) first",
-         call. = FALSE)
-  }
-  conn <- ensure_window()
-  on.exit(message("flitR run() exited"), add = TRUE)
-
-  repeat {
-    if (isTRUE(.flitR_env$dirty)) {
-      .flitR_env$dirty <- FALSE
-      # Wipe widget hit zones; the builder re-registers them as it runs.
-      .flitR_env$widgets <- list()
-      sc <- tryCatch(.flitR_env$app_builder(),
-                      error = function(e) {
-                        message("flitR app builder error: ",
-                                conditionMessage(e))
-                        NULL
-                      })
-      if (inherits(sc, "flitR_scene")) {
-        send_scene_to_conn(conn, sc)
-      }
+    if (is.null(.flitR_env$app_builder)) {
+        stop("no app registered; call app(function() scene(...)) first",
+             call. = FALSE)
     }
+    conn <- ensure_window()
+    on.exit(message("flitR run() exited"), add = TRUE)
 
-    ready <- tryCatch(
-      socketSelect(list(conn), timeout = timeout_s),
-      error = function(e) NULL
-    )
-    if (is.null(ready)) break
-    if (!ready[[1L]]) next
+    repeat {
+        if (isTRUE(.flitR_env$dirty)) {
+            .flitR_env$dirty <- FALSE
+            # Wipe widget hit zones; the builder re-registers them as it runs.
+            .flitR_env$widgets <- list()
+            sc <- tryCatch(.flitR_env$app_builder(),
+                           error = function(e) {
+                message("flitR app builder error: ", conditionMessage(e))
+                NULL
+            })
+            if (inherits(sc, "flitR_scene")) {
+                send_scene_to_conn(conn, sc)
+            }
+        }
 
-    msg <- tryCatch(read_framed_message(conn),
-                     error = function(e) NULL)
-    if (is.null(msg)) break  # daemon closed
+        ready <- tryCatch(
+                          socketSelect(list(conn), timeout = timeout_s),
+                          error = function(e) NULL
+        )
+        if (is.null(ready)) {
+            break
+        }
+        if (!ready[[1L]]) {
+            next
+        }
 
-    handle_event_json(msg)
-  }
-  invisible(NULL)
+        msg <- tryCatch(read_framed_message(conn), error = function(e) NULL)
+        if (is.null(msg)) {
+            break # daemon closed
+        }
+
+        handle_event_json(msg)
+    }
+    invisible(NULL)
 }
 
 # Pushes a scene to the daemon as a length-prefixed JSON message. Used by
 # both the interactive run() loop and the one-shot show() path.
 send_scene_to_conn <- function(conn, scene) {
-  payload <- charToRaw(jsonlite::toJSON(unclass(scene), auto_unbox = TRUE))
-  writeBin(as.integer(length(payload)), conn,
-           size = 4L, endian = "big")
-  writeBin(payload, conn)
-  flush(conn)
-  invisible(NULL)
+    payload <- charToRaw(jsonlite::toJSON(unclass(scene), auto_unbox = TRUE))
+    writeBin(as.integer(length(payload)), conn, size = 4L, endian = "big")
+    writeBin(payload, conn)
+    flush(conn)
+    invisible(NULL)
 }
 
 # Reads one length-prefixed message from the daemon.
 read_framed_message <- function(conn) {
-  bytes <- readBin(conn, raw(), n = 4L)
-  if (length(bytes) != 4L) return(NULL)
-  # 4-byte big-endian length
-  len <- as.integer(bytes[1L]) * 16777216L +
-         as.integer(bytes[2L]) * 65536L +
-         as.integer(bytes[3L]) * 256L +
-         as.integer(bytes[4L])
-  if (len <= 0L || len > 16L * 1024L * 1024L) return(NULL)
-  payload <- readBin(conn, raw(), n = len)
-  if (length(payload) != len) return(NULL)
-  rawToChar(payload)
+    bytes <- readBin(conn, raw(), n = 4L)
+    if (length(bytes) != 4L) {
+        return(NULL)
+    }
+    # 4-byte big-endian length
+    len <- as.integer(bytes[1L]) * 16777216L +
+    as.integer(bytes[2L]) * 65536L +
+    as.integer(bytes[3L]) * 256L +
+    as.integer(bytes[4L])
+    if (len <= 0L || len > 16L * 1024L * 1024L) {
+        return(NULL)
+    }
+    payload <- readBin(conn, raw(), n = len)
+    if (length(payload) != len) {
+        return(NULL)
+    }
+    rawToChar(payload)
 }
 
 # Parses one event JSON message and dispatches it. Clicks go to widget
@@ -88,91 +97,98 @@ read_framed_message <- function(conn) {
 # a focused input get routed to that input first; everything else fans
 # out to globally-registered handlers via on_key() / on_scroll() / etc.
 handle_event_json <- function(json) {
-  evt <- tryCatch(jsonlite::fromJSON(json, simplifyVector = TRUE),
-                   error = function(e) NULL)
-  if (is.null(evt) || is.null(evt$kind)) return(invisible(NULL))
-
-  if (!is.null(.flitR_env$focused_input)) {
-    if (evt$kind == "char") {
-      handle_input_char(evt$codepoint)
-      return(invisible(NULL))
+    evt <- tryCatch(jsonlite::fromJSON(json, simplifyVector = TRUE),
+                    error = function(e) NULL)
+    if (is.null(evt) || is.null(evt$kind)) {
+        return(invisible(NULL))
     }
-    if (evt$kind == "key" && (evt$action == 1L || evt$action == 2L)) {
-      if (handle_input_key(evt$key)) return(invisible(NULL))
-    }
-  }
 
-  switch(evt$kind,
-    click = dispatch_click(evt$x, evt$y),
-    key = call_handler("key", evt$key, evt$scancode, evt$action, evt$mods),
-    char = call_handler("char", evt$codepoint),
-    scroll = call_handler("scroll", evt$x, evt$y, evt$dx, evt$dy),
-    mouse_down = handle_mouse_down(evt$button, evt$x, evt$y, evt$mods),
-    mouse_up = handle_mouse_up(evt$button, evt$x, evt$y, evt$mods),
-    mouse_move = handle_mouse_move(evt$x, evt$y),
-    close = call_handler("close"),
-    measurement = cache_measurement(evt$text, evt$size, evt$width, evt$height),
-    NULL
-  )
-  invisible(NULL)
+    if (!is.null(.flitR_env$focused_input)) {
+        if (evt$kind == "char") {
+            handle_input_char(evt$codepoint)
+            return(invisible(NULL))
+        }
+        if (evt$kind == "key" && (evt$action == 1L || evt$action == 2L)) {
+            if (handle_input_key(evt$key)) {
+                return(invisible(NULL))
+            }
+        }
+    }
+
+    switch(evt$kind,
+           click = dispatch_click(evt$x, evt$y),
+           key = call_handler("key", evt$key, evt$scancode, evt$action, evt$mods),
+           char = call_handler("char", evt$codepoint),
+           scroll = call_handler("scroll", evt$x, evt$y, evt$dx, evt$dy),
+           mouse_down = handle_mouse_down(evt$button, evt$x, evt$y, evt$mods),
+           mouse_up = handle_mouse_up(evt$button, evt$x, evt$y, evt$mods),
+           mouse_move = handle_mouse_move(evt$x, evt$y),
+           close = call_handler("close"),
+           measurement = cache_measurement(evt$text, evt$size, evt$width,
+            evt$height),
+           NULL
+    )
+    invisible(NULL)
 }
 
 call_handler <- function(kind, ...) {
-  h <- .flitR_env$handlers[[kind]]
-  if (is.null(h)) return(invisible(NULL))
-  tryCatch(h(...),
-           error = function(e) message("flitR ", kind,
-                                        " handler error: ",
-                                        conditionMessage(e)))
-  invisible(NULL)
+    h <- .flitR_env$handlers[[kind]]
+    if (is.null(h)) {
+        return(invisible(NULL))
+    }
+    tryCatch(h(...),
+             error = function(e) message("flitR ", kind,
+            " handler error: ",
+            conditionMessage(e)))
+    invisible(NULL)
 }
 
 dispatch_click <- function(x, y) {
-  for (w in .flitR_env$widgets) {
-    if (x >= w$x && x < w$x + w$w &&
-        y >= w$y && y < w$y + w$h) {
-      if (!is.null(w$slider)) {
-        s <- w$slider
-        rel <- (x - s$track_x) / max(1, s$track_w - s$knob_w)
-        rel <- max(0, min(1, rel))
-        new_val <- s$min + rel * (s$max - s$min)
-        tryCatch(s$on_change(new_val),
-                 error = function(e) message("flitR slider error: ",
-                                              conditionMessage(e)))
-      } else if (is.function(w$on_click)) {
-        tryCatch(w$on_click(),
-                 error = function(e) message("flitR click error: ",
-                                              conditionMessage(e)))
-      }
-      return(invisible(NULL))
+    for (w in .flitR_env$widgets) {
+        if (x >= w$x && x < w$x + w$w && y >= w$y && y < w$y + w$h) {
+            if (!is.null(w$slider)) {
+                s <- w$slider
+                rel <- (x - s$track_x) / max(1, s$track_w - s$knob_w)
+                rel <- max(0, min(1, rel))
+                new_val <- s$min + rel * (s$max - s$min)
+                tryCatch(s$on_change(new_val),
+                         error = function(e) message("flitR slider error: ",
+                        conditionMessage(e)))
+            } else if (is.function(w$on_click)) {
+                tryCatch(w$on_click(),
+                         error = function(e) message("flitR click error: ",
+                        conditionMessage(e)))
+            }
+            return(invisible(NULL))
+        }
     }
-  }
-  # Click landed outside any widget. Blur the focused input so the next
-  # keystroke doesn't keep going into it.
-  if (!is.null(.flitR_env$focused_input)) {
-    .flitR_env$focused_input <- NULL
-    .flitR_env$dirty <- TRUE
-  }
-  invisible(NULL)
+    # Click landed outside any widget. Blur the focused input so the next
+    # keystroke doesn't keep going into it.
+    if (!is.null(.flitR_env$focused_input)) {
+        .flitR_env$focused_input <- NULL
+        .flitR_env$dirty <- TRUE
+    }
+    invisible(NULL)
 }
 
 # GLFW key codes used by the input widget.
 .GLFW_KEY_ESCAPE <- 256L
-.GLFW_KEY_ENTER  <- 257L
+.GLFW_KEY_ENTER <- 257L
 .GLFW_KEY_BACKSPACE <- 259L
 
 handle_input_char <- function(cp) {
-  fid <- .flitR_env$focused_input
-  w <- .flitR_env$widgets[[fid]]
-  if (is.null(w) || is.null(w$input)) return(invisible(NULL))
-  new_val <- paste0(w$input$value, intToUtf8(cp))
-  # Cache so successive chars in the same tick compose, before the next
-  # rebuild reads back from the user's state cell.
-  .flitR_env$widgets[[fid]]$input$value <- new_val
-  tryCatch(w$input$on_change(new_val),
-           error = function(e) message("flitR input error: ",
-                                        conditionMessage(e)))
-  invisible(NULL)
+    fid <- .flitR_env$focused_input
+    w <- .flitR_env$widgets[[fid]]
+    if (is.null(w) || is.null(w$input)) {
+        return(invisible(NULL))
+    }
+    new_val <- paste0(w$input$value, intToUtf8(cp))
+    # Cache so successive chars in the same tick compose, before the next
+    # rebuild reads back from the user's state cell.
+    .flitR_env$widgets[[fid]]$input$value <- new_val
+    tryCatch(w$input$on_change(new_val),
+             error = function(e) message("flitR input error: ", conditionMessage(e)))
+    invisible(NULL)
 }
 
 # Mouse press: if it lands on a draggable widget (slider), latch the
@@ -180,71 +196,73 @@ handle_input_char <- function(cp) {
 # to it. Always also fire the global on_mouse_down handler so user
 # code sees press events too.
 handle_mouse_down <- function(button, x, y, mods) {
-  if (isTRUE(button == 0L)) {
-    for (w in .flitR_env$widgets) {
-      if (x >= w$x && x < w$x + w$w &&
-          y >= w$y && y < w$y + w$h) {
-        if (!is.null(w$slider)) {
-          .flitR_env$drag_target <- w$id
-          slider_set_from_x(w, x)
+    if (isTRUE(button == 0L)) {
+        for (w in .flitR_env$widgets) {
+            if (x >= w$x && x < w$x + w$w && y >= w$y && y < w$y + w$h) {
+                if (!is.null(w$slider)) {
+                    .flitR_env$drag_target <- w$id
+                    slider_set_from_x(w, x)
+                }
+                break
+            }
         }
-        break
-      }
     }
-  }
-  call_handler("mouse_down", button, x, y, mods)
+    call_handler("mouse_down", button, x, y, mods)
 }
 
 handle_mouse_up <- function(button, x, y, mods) {
-  if (isTRUE(button == 0L)) {
-    .flitR_env$drag_target <- NULL
-  }
-  call_handler("mouse_up", button, x, y, mods)
+    if (isTRUE(button == 0L)) {
+        .flitR_env$drag_target <- NULL
+    }
+    call_handler("mouse_up", button, x, y, mods)
 }
 
 handle_mouse_move <- function(x, y) {
-  tgt <- .flitR_env$drag_target
-  if (!is.null(tgt)) {
-    w <- .flitR_env$widgets[[tgt]]
-    if (!is.null(w) && !is.null(w$slider)) {
-      slider_set_from_x(w, x)
-      return(invisible(NULL))
+    tgt <- .flitR_env$drag_target
+    if (!is.null(tgt)) {
+        w <- .flitR_env$widgets[[tgt]]
+        if (!is.null(w) && !is.null(w$slider)) {
+            slider_set_from_x(w, x)
+            return(invisible(NULL))
+        }
     }
-  }
-  call_handler("mouse_move", x, y)
+    call_handler("mouse_move", x, y)
 }
 
 slider_set_from_x <- function(w, click_x) {
-  s <- w$slider
-  rel <- (click_x - s$track_x) / max(1, s$track_w - s$knob_w)
-  rel <- max(0, min(1, rel))
-  new_val <- s$min + rel * (s$max - s$min)
-  tryCatch(s$on_change(new_val),
-           error = function(e) message("flitR slider error: ",
-                                        conditionMessage(e)))
-  invisible(NULL)
+    s <- w$slider
+    rel <- (click_x - s$track_x) / max(1, s$track_w - s$knob_w)
+    rel <- max(0, min(1, rel))
+    new_val <- s$min + rel * (s$max - s$min)
+    tryCatch(s$on_change(new_val),
+             error = function(e) message("flitR slider error: ",
+            conditionMessage(e)))
+    invisible(NULL)
 }
 
 # Returns TRUE if the key was consumed by the focused input.
 handle_input_key <- function(key) {
-  fid <- .flitR_env$focused_input
-  w <- .flitR_env$widgets[[fid]]
-  if (is.null(w) || is.null(w$input)) return(FALSE)
-  if (key == .GLFW_KEY_BACKSPACE) {
-    val <- w$input$value
-    if (nchar(val) > 0L) {
-      new_val <- substr(val, 1L, nchar(val) - 1L)
-      .flitR_env$widgets[[fid]]$input$value <- new_val
-      tryCatch(w$input$on_change(new_val),
-               error = function(e) message("flitR input error: ",
-                                            conditionMessage(e)))
+    fid <- .flitR_env$focused_input
+    w <- .flitR_env$widgets[[fid]]
+    if (is.null(w) || is.null(w$input)) {
+        return(FALSE)
     }
-    return(TRUE)
-  }
-  if (key == .GLFW_KEY_ENTER || key == .GLFW_KEY_ESCAPE) {
-    .flitR_env$focused_input <- NULL
-    .flitR_env$dirty <- TRUE
-    return(TRUE)
-  }
-  FALSE
+    if (key == .GLFW_KEY_BACKSPACE) {
+        val <- w$input$value
+        if (nchar(val) > 0L) {
+            new_val <- substr(val, 1L, nchar(val) - 1L)
+            .flitR_env$widgets[[fid]]$input$value <- new_val
+            tryCatch(w$input$on_change(new_val),
+                     error = function(e) message("flitR input error: ",
+                    conditionMessage(e)))
+        }
+        return(TRUE)
+    }
+    if (key == .GLFW_KEY_ENTER || key == .GLFW_KEY_ESCAPE) {
+        .flitR_env$focused_input <- NULL
+        .flitR_env$dirty <- TRUE
+        return(TRUE)
+    }
+    FALSE
 }
+

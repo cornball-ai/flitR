@@ -9,3 +9,5 @@
 ^shim$
 ^tools$
 ^spike_output$
+^flitR_.*\.tar\.gz$
+^.+\.Rcheck$

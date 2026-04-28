@@ -25,3 +25,7 @@ spike_output/
 # Configure-staged runtime artifacts (regenerated from sources)
 inst/bin/
 inst/assets/
+
+# Built tarballs and check artifacts
+flitR_*.tar.gz
+*.Rcheck/

@@ -13,41 +13,41 @@
 #' @return A `flitR_scene` object suitable for [render()] or [show()].
 #' @export
 scene <- function(..., width = 800, height = 600) {
-  ops <- flatten_ops(list(...))
+    ops <- flatten_ops(list(...))
 
-  # Pull hit ops out and register them with the click dispatcher. They
-  # carry on_click closures, which can't survive JSON serialization.
-  hits <- Filter(function(o) identical(o$op, "hit"), ops)
-  if (length(hits) > 0L) {
-    if (is.null(.flitR_env$widgets)) .flitR_env$widgets <- list()
-    for (h in hits) {
-      h$op <- NULL  # the registry entry is the hit op minus the tag
-      .flitR_env$widgets[[h$id]] <- h
+    # Pull hit ops out and register them with the click dispatcher. They
+    # carry on_click closures, which can't survive JSON serialization.
+    hits <- Filter(function(o) identical(o$op, "hit"), ops)
+    if (length(hits) > 0L) {
+        if (is.null(.flitR_env$widgets)) {
+            .flitR_env$widgets <- list()
+        }
+        for (h in hits) {
+            h$op <- NULL # the registry entry is the hit op minus the tag
+            .flitR_env$widgets[[h$id]] <- h
+        }
     }
-  }
-  ops <- Filter(function(o) !identical(o$op, "hit"), ops)
+    ops <- Filter(function(o) !identical(o$op, "hit"), ops)
 
-  structure(
-    list(width = as.numeric(width),
-         height = as.numeric(height),
-         ops = ops),
-    class = "flitR_scene"
-  )
+    structure(
+              list(width = as.numeric(width), height = as.numeric(height), ops = ops),
+              class = "flitR_scene"
+    )
 }
 
 # Walks a list of mixed ops and compound widgets, returning a flat list of
 # ops (each a named list with an "op" field).
 flatten_ops <- function(items) {
-  out <- list()
-  for (item in items) {
-    if (is.list(item) && !is.null(item$op)) {
-      out[[length(out) + 1L]] <- item
-    } else if (is.list(item)) {
-      sub <- flatten_ops(item)
-      out <- c(out, sub)
+    out <- list()
+    for (item in items) {
+        if (is.list(item) && !is.null(item$op)) {
+            out[[length(out) + 1L]] <- item
+        } else if (is.list(item)) {
+            sub <- flatten_ops(item)
+            out <- c(out, sub)
+        }
     }
-  }
-  out
+    out
 }
 
 #' Draw operations
@@ -68,38 +68,43 @@ NULL
 #' @rdname flitR_ops
 #' @export
 clear <- function(color = "#FFFFFF") {
-  list(op = "clear", color = normalize_color(color))
+    list(op = "clear", color = normalize_color(color))
 }
 
 #' @rdname flitR_ops
 #' @export
 rect <- function(x, y, w, h, color = "#000000") {
-  list(op = "rect",
-       x = as.numeric(x), y = as.numeric(y),
-       w = as.numeric(w), h = as.numeric(h),
-       color = normalize_color(color))
+    list(op = "rect",
+         x = as.numeric(x), y = as.numeric(y),
+         w = as.numeric(w), h = as.numeric(h),
+         color = normalize_color(color))
 }
 
 #' @rdname flitR_ops
 #' @export
 text <- function(x, y, text, size = 14, color = "#000000") {
-  list(op = "text",
-       x = as.numeric(x), y = as.numeric(y),
-       text = as.character(text)[1],
-       size = as.numeric(size),
-       color = normalize_color(color))
+    list(op = "text",
+         x = as.numeric(x), y = as.numeric(y),
+         text = as.character(text)[1],
+         size = as.numeric(size),
+         color = normalize_color(color))
 }
 
 normalize_color <- function(c) {
-  if (length(c) != 1 || !is.character(c)) {
-    stop("color must be a single string", call. = FALSE)
-  }
-  if (startsWith(c, "#")) {
-    s <- substring(c, 2)
-    if (nchar(s) == 6) return(paste0("#", toupper(s), "FF"))
-    if (nchar(s) == 8) return(paste0("#", toupper(s)))
-    stop("hex color must be #RRGGBB or #RRGGBBAA", call. = FALSE)
-  }
-  rgb <- grDevices::col2rgb(c, alpha = FALSE)
-  sprintf("#%02X%02X%02XFF", rgb[1L, 1L], rgb[2L, 1L], rgb[3L, 1L])
+    if (length(c) != 1 || !is.character(c)) {
+        stop("color must be a single string", call. = FALSE)
+    }
+    if (startsWith(c, "#")) {
+        s <- substring(c, 2)
+        if (nchar(s) == 6) {
+            return(paste0("#", toupper(s), "FF"))
+        }
+        if (nchar(s) == 8) {
+            return(paste0("#", toupper(s)))
+        }
+        stop("hex color must be #RRGGBB or #RRGGBBAA", call. = FALSE)
+    }
+    rgb <- grDevices::col2rgb(c, alpha = FALSE)
+    sprintf("#%02X%02X%02XFF", rgb[1L, 1L], rgb[2L, 1L], rgb[3L, 1L])
 }
+

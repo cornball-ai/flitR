@@ -1,7 +1,0 @@
-#!/bin/sh
-# Removes artifacts staged into inst/ by configure. Build trees in
-# embedder/build/, shim/build/, and third_party/flutter_engine/ are
-# preserved (they're expensive to rebuild).
-set -eu
-ROOT="$(cd "$(dirname "$0")" && pwd)"
-rm -rf "${ROOT}/inst/bin" "${ROOT}/inst/assets"
