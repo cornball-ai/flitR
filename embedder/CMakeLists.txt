@@ -21,19 +21,18 @@ option(FLITR_BUILD_SPIKE "Build the offline render-to-PNG spike binary"
 
 # --- windowed embedder (the CRAN-track build target) ------------------------
 
-include(FetchContent)
+# GLFW is vendored at embedder/glfw/ (zlib/libpng license, see
+# embedder/glfw/LICENSE.md). add_subdirectory() handles the per-platform
+# build internally -- X11 on Linux, Cocoa on macOS, Win32 on Windows.
+# Vendoring instead of FetchContent because CRAN nodes don't allow
+# network access during configure.
 set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
 set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_WAYLAND OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_X11 ON CACHE BOOL "" FORCE)
-FetchContent_Declare(glfw
-  GIT_REPOSITORY https://github.com/glfw/glfw.git
-  GIT_TAG 3.4
-  GIT_SHALLOW TRUE
-)
-FetchContent_MakeAvailable(glfw)
+add_subdirectory(${CMAKE_SOURCE_DIR}/glfw EXCLUDE_FROM_ALL)
 
 set(OpenGL_GL_PREFERENCE LEGACY)
 find_package(OpenGL REQUIRED)

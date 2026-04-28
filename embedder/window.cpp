@@ -428,6 +428,90 @@ socket_t OpenListener(int* out_port) {
   return fd;
 }
 
+// --- modern-GL blit (replaces glDrawPixels for macOS / core-profile) ------
+
+#ifndef GL_BGRA
+#define GL_BGRA 0x80E1
+#endif
+#ifndef GL_READ_FRAMEBUFFER
+#define GL_READ_FRAMEBUFFER 0x8CA8
+#endif
+#ifndef GL_DRAW_FRAMEBUFFER
+#define GL_DRAW_FRAMEBUFFER 0x8CA9
+#endif
+#ifndef GL_COLOR_ATTACHMENT0
+#define GL_COLOR_ATTACHMENT0 0x8CE0
+#endif
+
+using PFN_glGenFramebuffers = void (*)(GLsizei, GLuint*);
+using PFN_glBindFramebuffer = void (*)(GLenum, GLuint);
+using PFN_glFramebufferTexture2D = void (*)(GLenum, GLenum, GLenum,
+                                             GLuint, GLint);
+using PFN_glBlitFramebuffer = void (*)(GLint, GLint, GLint, GLint,
+                                        GLint, GLint, GLint, GLint,
+                                        GLbitfield, GLenum);
+
+struct GLBlitter {
+  PFN_glGenFramebuffers GenFramebuffers = nullptr;
+  PFN_glBindFramebuffer BindFramebuffer = nullptr;
+  PFN_glFramebufferTexture2D FramebufferTexture2D = nullptr;
+  PFN_glBlitFramebuffer BlitFramebuffer = nullptr;
+  GLuint texture = 0;
+  GLuint fbo = 0;
+  GLsizei tex_w = 0;
+  GLsizei tex_h = 0;
+};
+
+// Loads the four FBO entry points via GLFW after a GL context is current.
+// Returns true if all four resolved.
+bool BlitterInit(GLBlitter* b) {
+  b->GenFramebuffers = reinterpret_cast<PFN_glGenFramebuffers>(
+      glfwGetProcAddress("glGenFramebuffers"));
+  b->BindFramebuffer = reinterpret_cast<PFN_glBindFramebuffer>(
+      glfwGetProcAddress("glBindFramebuffer"));
+  b->FramebufferTexture2D = reinterpret_cast<PFN_glFramebufferTexture2D>(
+      glfwGetProcAddress("glFramebufferTexture2D"));
+  b->BlitFramebuffer = reinterpret_cast<PFN_glBlitFramebuffer>(
+      glfwGetProcAddress("glBlitFramebuffer"));
+  return b->GenFramebuffers && b->BindFramebuffer &&
+         b->FramebufferTexture2D && b->BlitFramebuffer;
+}
+
+// Uploads BGRA pixels (top-down) to a GL texture and blits it to the
+// default framebuffer with a vertical flip. Lazily creates the texture
+// and FBO on first call. Reuses storage when dimensions don't change.
+void BlitterDraw(GLBlitter* b, const uint8_t* pixels,
+                  GLsizei w, GLsizei h, int fb_w, int fb_h) {
+  if (b->texture == 0) {
+    glGenTextures(1, &b->texture);
+    glBindTexture(GL_TEXTURE_2D, b->texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    b->GenFramebuffers(1, &b->fbo);
+    b->BindFramebuffer(GL_READ_FRAMEBUFFER, b->fbo);
+    b->FramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                             GL_TEXTURE_2D, b->texture, 0);
+    b->BindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+  }
+  glBindTexture(GL_TEXTURE_2D, b->texture);
+  if (w != b->tex_w || h != b->tex_h) {
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_BGRA,
+                 GL_UNSIGNED_BYTE, pixels);
+    b->tex_w = w;
+    b->tex_h = h;
+  } else {
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_BGRA,
+                    GL_UNSIGNED_BYTE, pixels);
+  }
+  b->BindFramebuffer(GL_READ_FRAMEBUFFER, b->fbo);
+  b->BindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+  // Source y0=h, y1=0 flips vertically (engine top-down, GL bottom-up).
+  b->BlitFramebuffer(0, h, w, 0,
+                     0, 0, fb_w, fb_h,
+                     GL_COLOR_BUFFER_BIT, GL_LINEAR);
+  b->BindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -491,6 +575,14 @@ int main(int argc, char** argv) {
   }
   glfwMakeContextCurrent(window);
   glfwSwapInterval(1);
+
+  GLBlitter blitter;
+  if (!BlitterInit(&blitter)) {
+    std::fprintf(stderr, "Failed to load GL framebuffer functions\n");
+    glfwDestroyWindow(window);
+    glfwTerminate();
+    return 1;
+  }
 
   WindowState ws;
   ws.window = window;
@@ -614,11 +706,9 @@ int main(int argc, char** argv) {
 
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
-    glPixelZoom(1.0f, -1.0f);
-    glRasterPos2f(-1.0f, 1.0f);
-    glDrawPixels(static_cast<GLsizei>(pw),
-                 static_cast<GLsizei>(ph),
-                 GL_BGRA, GL_UNSIGNED_BYTE, pixels.data());
+    BlitterDraw(&blitter, pixels.data(),
+                static_cast<GLsizei>(pw), static_cast<GLsizei>(ph),
+                fb_w, fb_h);
     glfwSwapBuffers(window);
   }
 
