@@ -13,15 +13,39 @@
 
 #include "flutter_embedder.h"
 
-#include <GL/gl.h>
 #include <GLFW/glfw3.h>
 
-#include <arpa/inet.h>
-#include <dlfcn.h>
-#include <fcntl.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
+#ifdef _WIN32
+  #include <winsock2.h>
+  #include <ws2tcpip.h>
+  #include <windows.h>
+  #include <gl/gl.h>
+  using socket_t = SOCKET;
+  #ifndef SHUT_RDWR
+    #define SHUT_RDWR SD_BOTH
+  #endif
+  #ifndef MSG_NOSIGNAL
+    #define MSG_NOSIGNAL 0
+  #endif
+  #pragma comment(lib, "ws2_32.lib")
+#else
+  #include <GL/gl.h>
+  #include <arpa/inet.h>
+  #include <dlfcn.h>
+  #include <fcntl.h>
+  #include <netinet/in.h>
+  #include <sys/socket.h>
+  #include <unistd.h>
+  using socket_t = int;
+  #ifndef INVALID_SOCKET
+    #define INVALID_SOCKET (-1)
+  #endif
+  inline int closesocket(int fd) { return ::close(fd); }
+#endif
+
+#ifdef __linux__
+  #include <X11/Xlib.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -36,6 +60,42 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+namespace {
+
+// --- platform-shaped library loader ---------------------------------------
+
+#ifdef _WIN32
+using lib_handle_t = HMODULE;
+inline lib_handle_t lib_open(const char* path) {
+  return ::LoadLibraryA(path);
+}
+inline void* lib_sym(lib_handle_t h, const char* name) {
+  return reinterpret_cast<void*>(::GetProcAddress(h, name));
+}
+inline void lib_close(lib_handle_t h) { ::FreeLibrary(h); }
+inline std::string lib_error() {
+  char buf[256];
+  std::snprintf(buf, sizeof(buf), "LoadLibrary failed (code %lu)",
+                static_cast<unsigned long>(::GetLastError()));
+  return buf;
+}
+#else
+using lib_handle_t = void*;
+inline lib_handle_t lib_open(const char* path) {
+  return ::dlopen(path, RTLD_NOW | RTLD_LOCAL);
+}
+inline void* lib_sym(lib_handle_t h, const char* name) {
+  return ::dlsym(h, name);
+}
+inline void lib_close(lib_handle_t h) { ::dlclose(h); }
+inline std::string lib_error() {
+  const char* e = ::dlerror();
+  return e ? std::string(e) : std::string("dlopen failed");
+}
+#endif
+
+}  // namespace
 
 namespace {
 
@@ -69,7 +129,7 @@ struct WindowState {
   std::atomic<bool> client_gone{false};
   // Outbound socket for sending events back to R. Guarded by client_mu.
   std::mutex client_mu;
-  int client_fd = -1;
+  socket_t client_fd = INVALID_SOCKET;
   // Platform task runner state. Tasks queued by the engine; the main
   // loop drains them via FlutterEngineRunTask. Without this, the
   // platform_message_callback never fires for Dart -> host messages.
@@ -124,12 +184,13 @@ void DrainPlatformTasks(WindowState* w) {
 // call from any thread; if no client is connected the message is dropped.
 void SendToClient(WindowState* w, const std::string& json) {
   std::lock_guard<std::mutex> lock(w->client_mu);
-  if (w->client_fd < 0) return;
+  if (w->client_fd == INVALID_SOCKET) return;
   const uint32_t len_be = htonl(static_cast<uint32_t>(json.size()));
-  if (::send(w->client_fd, &len_be, sizeof(len_be), MSG_NOSIGNAL) !=
-          static_cast<ssize_t>(sizeof(len_be)) ||
-      ::send(w->client_fd, json.data(), json.size(), MSG_NOSIGNAL) !=
-          static_cast<ssize_t>(json.size())) {
+  const int len_n = static_cast<int>(sizeof(len_be));
+  const int body_n = static_cast<int>(json.size());
+  if (::send(w->client_fd, reinterpret_cast<const char*>(&len_be),
+              len_n, MSG_NOSIGNAL) != len_n ||
+      ::send(w->client_fd, json.data(), body_n, MSG_NOSIGNAL) != body_n) {
     // Client died mid-write; let HandleClient discover it on its read loop.
   }
 }
@@ -277,13 +338,16 @@ void OnGlfwError(int code, const char* description) {
   std::fprintf(stderr, "GLFW error %d: %s\n", code, description);
 }
 
-bool ReadAll(int fd, void* buf, size_t n) {
+bool ReadAll(socket_t fd, void* buf, size_t n) {
   auto* p = static_cast<uint8_t*>(buf);
   while (n > 0) {
-    ssize_t r = ::read(fd, p, n);
+    int r = static_cast<int>(::recv(fd, reinterpret_cast<char*>(p),
+                                      static_cast<int>(n), 0));
     if (r == 0) return false;  // EOF
     if (r < 0) {
+#ifndef _WIN32
       if (errno == EINTR) continue;
+#endif
       return false;
     }
     p += r;
@@ -292,7 +356,8 @@ bool ReadAll(int fd, void* buf, size_t n) {
   return true;
 }
 
-void HandleClient(int client_fd, WindowState* w, std::atomic<bool>* stop) {
+void HandleClient(socket_t client_fd, WindowState* w,
+                   std::atomic<bool>* stop) {
   {
     std::lock_guard<std::mutex> lock(w->client_mu);
     w->client_fd = client_fd;
@@ -309,54 +374,55 @@ void HandleClient(int client_fd, WindowState* w, std::atomic<bool>* stop) {
       std::lock_guard<std::mutex> lock(w->mu);
       w->pending_scene = std::move(payload);
       w->scene_dirty = true;
-      w->first_frame_seen = false;  // new scene → wait for its first frame
+      w->first_frame_seen = false;
     }
     glfwPostEmptyEvent();
   }
   {
     std::lock_guard<std::mutex> lock(w->client_mu);
-    w->client_fd = -1;
+    w->client_fd = INVALID_SOCKET;
   }
-  // R disconnected. Tell the main loop to exit so the daemon doesn't hang
-  // on around after its only client.
   w->client_gone.store(true, std::memory_order_relaxed);
   glfwPostEmptyEvent();
 }
 
-void ListenLoop(int listen_fd, WindowState* w, std::atomic<bool>* stop) {
+void ListenLoop(socket_t listen_fd, WindowState* w,
+                 std::atomic<bool>* stop) {
   while (!stop->load(std::memory_order_relaxed)) {
-    int client = ::accept(listen_fd, nullptr, nullptr);
-    if (client < 0) {
+    socket_t client = ::accept(listen_fd, nullptr, nullptr);
+    if (client == INVALID_SOCKET) {
+#ifndef _WIN32
       if (errno == EINTR) continue;
-      // shutdown(listen_fd, ...) returns EINVAL/EBADF here on stop.
+#endif
       return;
     }
     HandleClient(client, w, stop);
-    ::close(client);
+    closesocket(client);
   }
 }
 
-int OpenListener(int* out_port) {
-  int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-  if (fd < 0) return -1;
+socket_t OpenListener(int* out_port) {
+  socket_t fd = ::socket(AF_INET, SOCK_STREAM, 0);
+  if (fd == INVALID_SOCKET) return INVALID_SOCKET;
   int yes = 1;
-  ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+  ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR,
+                reinterpret_cast<const char*>(&yes), sizeof(yes));
   sockaddr_in addr = {};
   addr.sin_family = AF_INET;
   addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   addr.sin_port = 0;
   if (::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
-    ::close(fd);
-    return -1;
+    closesocket(fd);
+    return INVALID_SOCKET;
   }
   if (::listen(fd, 4) < 0) {
-    ::close(fd);
-    return -1;
+    closesocket(fd);
+    return INVALID_SOCKET;
   }
   socklen_t alen = sizeof(addr);
   if (::getsockname(fd, reinterpret_cast<sockaddr*>(&addr), &alen) < 0) {
-    ::close(fd);
-    return -1;
+    closesocket(fd);
+    return INVALID_SOCKET;
   }
   *out_port = ntohs(addr.sin_port);
   return fd;
@@ -376,24 +442,32 @@ int main(int argc, char** argv) {
   const std::string icu_data_path = argv[3];
   const std::string port_file = argv[4];
 
+#ifdef _WIN32
+  WSADATA wsa = {};
+  if (::WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+    std::fprintf(stderr, "WSAStartup failed\n");
+    return 1;
+  }
+#endif
+
   // Load libflutter_engine.so dynamically. We resolve a single symbol --
   // FlutterEngineGetProcAddresses -- which fills out the table we use for
   // every other call. Means the embedder can be compiled without the
   // engine library present, and the user installs the engine separately
   // via flitR::install_engine().
-  void* engine_lib = ::dlopen(engine_lib_path.c_str(), RTLD_NOW | RTLD_LOCAL);
+  lib_handle_t engine_lib = lib_open(engine_lib_path.c_str());
   if (engine_lib == nullptr) {
-    std::fprintf(stderr, "dlopen(%s) failed: %s\n",
-                 engine_lib_path.c_str(), ::dlerror());
+    std::fprintf(stderr, "Failed to load engine library %s: %s\n",
+                 engine_lib_path.c_str(), lib_error().c_str());
     return 1;
   }
   using GetProcsFn = FlutterEngineResult (*)(FlutterEngineProcTable*);
   auto get_procs = reinterpret_cast<GetProcsFn>(
-      ::dlsym(engine_lib, "FlutterEngineGetProcAddresses"));
+      lib_sym(engine_lib, "FlutterEngineGetProcAddresses"));
   if (get_procs == nullptr) {
     std::fprintf(stderr,
-                 "dlsym(FlutterEngineGetProcAddresses) failed: %s\n",
-                 ::dlerror());
+                 "FlutterEngineGetProcAddresses not found in %s\n",
+                 engine_lib_path.c_str());
     return 1;
   }
   g_engine.struct_size = sizeof(FlutterEngineProcTable);
@@ -466,8 +540,8 @@ int main(int argc, char** argv) {
   SendWindowMetrics(&ws);
 
   int port = 0;
-  int listen_fd = OpenListener(&port);
-  if (listen_fd < 0) {
+  socket_t listen_fd = OpenListener(&port);
+  if (listen_fd == INVALID_SOCKET) {
     std::fprintf(stderr, "Failed to open listener: %s\n", std::strerror(errno));
     g_engine.Shutdown(ws.engine);
     glfwDestroyWindow(window);
@@ -550,13 +624,16 @@ int main(int argc, char** argv) {
 
   stop.store(true, std::memory_order_relaxed);
   ::shutdown(listen_fd, SHUT_RDWR);
-  ::close(listen_fd);
+  closesocket(listen_fd);
   if (listener.joinable()) listener.join();
   ::unlink(port_file.c_str());
 
   g_engine.Shutdown(ws.engine);
-  ::dlclose(engine_lib);
+  lib_close(engine_lib);
   glfwDestroyWindow(window);
   glfwTerminate();
+#ifdef _WIN32
+  ::WSACleanup();
+#endif
   return 0;
 }

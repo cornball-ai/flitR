@@ -1,0 +1,34 @@
+@echo off
+REM flitR configure for Windows (untested -- code paths are #ifdef'd in
+REM window.cpp but no flitR build has actually been run on Windows yet.
+REM Treat this as a starting point, not a known-good script.)
+
+setlocal enabledelayedexpansion
+set "REPO_ROOT=%~dp0"
+
+if exist "%REPO_ROOT%inst\bin\flitR_window.exe" (
+  echo flitR configure.win: inst\bin\flitR_window.exe present, skipping build.
+  exit /b 0
+)
+
+if not exist "%REPO_ROOT%embedder\flutter_embedder.h" (
+  echo flitR configure.win: missing embedder/flutter_embedder.h
+  exit /b 1
+)
+
+where cmake >NUL 2>NUL
+if errorlevel 1 (
+  echo flitR configure.win: cmake is required and not on PATH
+  exit /b 1
+)
+
+echo flitR configure.win: building C++ embedder via cmake...
+cmake -B "%REPO_ROOT%embedder\build" -S "%REPO_ROOT%embedder" || exit /b 1
+cmake --build "%REPO_ROOT%embedder\build" --config Release || exit /b 1
+
+echo flitR configure.win: staging embedder binary into inst\bin...
+if not exist "%REPO_ROOT%inst\bin" mkdir "%REPO_ROOT%inst\bin"
+copy /Y "%REPO_ROOT%embedder\build\Release\flitR_window.exe" ^
+        "%REPO_ROOT%inst\bin\flitR_window.exe" || exit /b 1
+
+echo flitR configure.win: done. Run install_engine() once in R.
