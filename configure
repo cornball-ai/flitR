@@ -20,18 +20,11 @@ if ! command -v cmake >/dev/null 2>&1; then
   exit 1
 fi
 
-# The embedder needs flutter_embedder.h to compile. The header is hosted
-# alongside the engine binary on Google's storage; tools/fetch_engine.sh
-# pulls it into third_party/flutter_engine. CRAN tarballs ship the
-# header inside the package so this step is a no-op there.
-if [ ! -f "${REPO_ROOT}/third_party/flutter_engine/flutter_embedder.h" ]; then
-  if [ -x "${REPO_ROOT}/tools/fetch_engine.sh" ]; then
-    echo "flitR configure: fetching Flutter Engine header..."
-    "${REPO_ROOT}/tools/fetch_engine.sh"
-  else
-    echo "flitR configure: missing flutter_embedder.h and no fetch tool" >&2
-    exit 1
-  fi
+# flutter_embedder.h ships vendored at embedder/flutter_embedder.h --
+# no fetch step needed.
+if [ ! -f "${REPO_ROOT}/embedder/flutter_embedder.h" ]; then
+  echo "flitR configure: missing embedder/flutter_embedder.h" >&2
+  exit 1
 fi
 
 echo "flitR configure: building C++ embedder..."

@@ -5,7 +5,7 @@
 ^README\.Rmd$
 ^plan\.md$
 ^third_party$
-^embedder$
+^embedder/build/
 ^shim$
 ^tools$
 ^spike_output$
