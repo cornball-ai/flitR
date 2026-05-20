@@ -26,6 +26,7 @@ run <- function(timeout_s = 0.05) {
     on.exit(message("flitR run() exited"), add = TRUE)
 
     repeat {
+        .run_tick_hooks()
         if (isTRUE(.flitR_env$dirty)) {
             .flitR_env$dirty <- FALSE
             # Wipe per-frame registrations; the builder re-registers them as it runs.
