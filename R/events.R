@@ -28,8 +28,9 @@ run <- function(timeout_s = 0.05) {
     repeat {
         if (isTRUE(.flitR_env$dirty)) {
             .flitR_env$dirty <- FALSE
-            # Wipe widget hit zones; the builder re-registers them as it runs.
-            .flitR_env$widgets <- list()
+            # Wipe per-frame registrations; the builder re-registers them as it runs.
+            .flitR_env$widgets      <- list()
+            .flitR_env$scroll_zones <- list()
             sc <- tryCatch(.flitR_env$app_builder(),
                            error = function(e) {
                 message("flitR app builder error: ", conditionMessage(e))
@@ -119,7 +120,11 @@ handle_event_json <- function(json) {
            click = dispatch_click(evt$x, evt$y),
            key = call_handler("key", evt$key, evt$scancode, evt$action, evt$mods),
            char = call_handler("char", evt$codepoint),
-           scroll = call_handler("scroll", evt$x, evt$y, evt$dx, evt$dy),
+           scroll = {
+               if (!dispatch_scroll(evt$x, evt$y, evt$dx, evt$dy)) {
+                   call_handler("scroll", evt$x, evt$y, evt$dx, evt$dy)
+               }
+           },
            mouse_down = handle_mouse_down(evt$button, evt$x, evt$y, evt$mods),
            mouse_up = handle_mouse_up(evt$button, evt$x, evt$y, evt$mods),
            mouse_move = handle_mouse_move(evt$x, evt$y),
@@ -258,7 +263,20 @@ handle_input_key <- function(key) {
         }
         return(TRUE)
     }
-    if (key == .GLFW_KEY_ENTER || key == .GLFW_KEY_ESCAPE) {
+    if (key == .GLFW_KEY_ENTER) {
+        if (isTRUE(w$input$multiline)) {
+            new_val <- paste0(w$input$value, "\n")
+            .flitR_env$widgets[[fid]]$input$value <- new_val
+            tryCatch(w$input$on_change(new_val),
+                     error = function(e) message("flitR input error: ",
+                                                  conditionMessage(e)))
+        } else {
+            .flitR_env$focused_input <- NULL
+            .flitR_env$dirty <- TRUE
+        }
+        return(TRUE)
+    }
+    if (key == .GLFW_KEY_ESCAPE) {
         .flitR_env$focused_input <- NULL
         .flitR_env$dirty <- TRUE
         return(TRUE)

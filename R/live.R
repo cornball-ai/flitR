@@ -55,7 +55,8 @@ live_run <- function(path, timeout_s = 0.05) {
 
         if (isTRUE(.flitR_env$dirty)) {
             .flitR_env$dirty <- FALSE
-            .flitR_env$widgets <- list()
+            .flitR_env$widgets      <- list()
+            .flitR_env$scroll_zones <- list()
             sc <- tryCatch(.flitR_env$app_builder(),
                            error = function(e) {
                 message("flitR app builder error: ", conditionMessage(e))

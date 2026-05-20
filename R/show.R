@@ -9,7 +9,9 @@
 #   the child PID.
 
 .flitR_env <- new.env(parent = emptyenv())
-.flitR_env$widgets <- list()
+.flitR_env$widgets      <- list()
+.flitR_env$scroll_zones <- list()
+.flitR_env$dropdowns    <- list()
 
 #' Show a scene in the persistent flitR window
 #'
