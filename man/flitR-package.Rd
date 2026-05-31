@@ -3,11 +3,9 @@
 \name{flitR-package}
 \alias{flitR}
 \alias{flitR-package}
-\title{flitR: R-native UI framework backed by the Flutter Engine}
-\description{
-flitR: R-native UI framework backed by the Flutter Engine
-}
-\author{
-\strong{Maintainer}: Troy Hernandez \email{troy.hernandez@pm.me}
-}
+\title{\packageTitle{flitR}}
+\description{\packageDescription{flitR}}
+\section{Package Content}{\packageIndices{flitR}}
+\author{\packageAuthor{flitR}}
+\section{Maintainer}{\packageMaintainer{flitR}}
 \keyword{internal}

@@ -3,6 +3,7 @@
 \alias{flitR_ops}
 \alias{clear}
 \alias{rect}
+\alias{rrect}
 \alias{text}
 \title{Draw operations}
 \usage{
@@ -10,11 +11,19 @@ clear(color = "#FFFFFF")
 
 rect(x, y, w, h, color = "#000000")
 
+rrect(x, y, w, h, r = 6, color = "#000000", border = NULL, bw = 1)
+
 text(x, y, text, size = 14, color = "#000000")
 }
 \arguments{
 \item{color}{color string, either a hex literal `"#RRGGBB"` /
 `"#RRGGBBAA"` or a base R named color (`"red"`, `"steelblue"`, ...)}
+
+\item{r}{corner radius in logical pixels (for `rrect`)}
+
+\item{border}{optional stroke color for `rrect`; `NULL` for no border}
+
+\item{bw}{border (stroke) width in logical pixels}
 
 \item{text}{string to draw}
 

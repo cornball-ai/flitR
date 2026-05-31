@@ -19,5 +19,8 @@ render, the app builder is re-evaluated and the new scene is pushed
 to the daemon; then we block briefly on `socketSelect()` for the next
 event. Returns when the window closes (daemon disconnects) or you
 interrupt with Ctrl-C.
+}
+\details{
 For a static one-shot scene, use [show()] and skip `run()`.
+
 }

@@ -15,8 +15,12 @@ to clear.}
 \description{
 `handler(key, scancode, action, mods)` is called for each keyboard event
 the daemon receives.
+}
+\details{
 - `key` is a GLFW key code (e.g. 65 = `A`, 257 = `Enter`, 256 = `Esc`).
 - `action` is `0` for release, `1` for press, `2` for autorepeat.
 - `mods` is a bitmask: 1=Shift, 2=Ctrl, 4=Alt, 8=Super.
+
 For text input, prefer [on_char()], which delivers Unicode codepoints.
+
 }

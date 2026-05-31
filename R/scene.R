@@ -81,6 +81,26 @@ rect <- function(x, y, w, h, color = "#000000") {
 }
 
 #' @rdname flitR_ops
+#' @param r corner radius in logical pixels (for `rrect`)
+#' @param border optional stroke color for `rrect`; `NULL` for no border
+#' @param bw border (stroke) width in logical pixels
+#' @export
+rrect <- function(x, y, w, h, r = 6, color = "#000000", border = NULL, bw = 1) {
+    op <- list(op = "rrect",
+               x = as.numeric(x), y = as.numeric(y),
+               w = as.numeric(w), h = as.numeric(h),
+               r = as.numeric(r))
+    if (!is.null(color)) {
+        op$color <- normalize_color(color)
+    }
+    if (!is.null(border)) {
+        op$border <- normalize_color(border)
+        op$bw <- as.numeric(bw)
+    }
+    op
+}
+
+#' @rdname flitR_ops
 #' @export
 text <- function(x, y, text, size = 14, color = "#000000") {
     list(op = "text",

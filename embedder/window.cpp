@@ -140,7 +140,39 @@ struct WindowState {
     FlutterTask task;
   };
   std::vector<DeferredTask> tasks;
+  // Window size most-recently applied from a scene's width/height.
+  int applied_w = 0;
+  int applied_h = 0;
 };
+
+// Best-effort sniff of a scene's canvas size from the leading JSON, so the
+// window can resize to match scene(width, height). width/height are emitted
+// first by the R side, so a short prefix suffices.
+struct SceneSize {
+  size_t width = 0;
+  size_t height = 0;
+};
+
+SceneSize SniffSceneSize(const std::vector<uint8_t>& buf) {
+  const size_t n = std::min<size_t>(buf.size(), 512u);
+  std::string json(reinterpret_cast<const char*>(buf.data()), n);
+  SceneSize s;
+  auto find_num = [&](const char* key, size_t& out) {
+    const std::string needle = std::string("\"") + key + "\"";
+    size_t pos = json.find(needle);
+    if (pos == std::string::npos) return;
+    pos = json.find(':', pos);
+    if (pos == std::string::npos) return;
+    ++pos;
+    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t')) ++pos;
+    char* end = nullptr;
+    double v = std::strtod(json.c_str() + pos, &end);
+    if (end != json.c_str() + pos && v > 0) out = static_cast<size_t>(v);
+  };
+  find_num("width", s.width);
+  find_num("height", s.height);
+  return s;
+}
 
 // Custom platform task runner: runs_task_on_current_thread_callback returns
 // true on the main thread, post_task_callback queues for the main loop to
@@ -674,6 +706,17 @@ int main(int argc, char** argv) {
       }
     }
     if (send_now) {
+      // Resize the window to the scene's canvas when it changes. On the main
+      // thread; the framebuffer callback re-sends window metrics to the engine.
+      SceneSize ss = SniffSceneSize(to_send);
+      if (ss.width > 0 && ss.height > 0 &&
+          (static_cast<int>(ss.width) != ws.applied_w ||
+           static_cast<int>(ss.height) != ws.applied_h)) {
+        glfwSetWindowSize(window, static_cast<int>(ss.width),
+                          static_cast<int>(ss.height));
+        ws.applied_w = static_cast<int>(ss.width);
+        ws.applied_h = static_cast<int>(ss.height);
+      }
       FlutterPlatformMessage msg = {};
       msg.struct_size = sizeof(FlutterPlatformMessage);
       msg.channel = "flitR/scene";

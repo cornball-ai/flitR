@@ -115,6 +115,29 @@ void _runOp(ui.Canvas canvas, Map<String, dynamic> op) {
         ui.Paint()..color = _color(op['color']),
       );
       break;
+    case 'rrect':
+      final ui.RRect rr = ui.RRect.fromRectAndRadius(
+        ui.Rect.fromLTWH(
+          (op['x'] as num).toDouble(),
+          (op['y'] as num).toDouble(),
+          (op['w'] as num).toDouble(),
+          (op['h'] as num).toDouble(),
+        ),
+        ui.Radius.circular((op['r'] as num?)?.toDouble() ?? 0.0),
+      );
+      if (op['color'] != null) {
+        canvas.drawRRect(rr, ui.Paint()..color = _color(op['color']));
+      }
+      if (op['border'] != null) {
+        canvas.drawRRect(
+          rr,
+          ui.Paint()
+            ..color = _color(op['border'])
+            ..style = ui.PaintingStyle.stroke
+            ..strokeWidth = (op['bw'] as num?)?.toDouble() ?? 1.0,
+        );
+      }
+      break;
     case 'text':
       final String txt = (op['text'] as String?) ?? '';
       final double size = (op['size'] as num?)?.toDouble() ?? 14.0;
