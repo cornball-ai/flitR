@@ -3,7 +3,7 @@ Type: Package
 Title: R-Native UI Framework Backed by the Flutter Engine
 Version: 0.0.0.9000
 Authors@R: c(
-    person("Troy", "Hernandez", email = "troy.hernandez@pm.me",
+    person("Troy", "Hernandez", email = "troy@cornball.ai",
            role = c("aut", "cre"),
            comment = c(ORCID = "0009-0005-4248-604X")),
     person("cornball.ai", role = "cph"))
