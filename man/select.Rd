@@ -15,7 +15,8 @@ select(
   option_h = 28L,
   bg = "#ffffff",
   color = "#222222",
-  border = "#bbbbbb"
+  border = "#bbbbbb",
+  size = 14
 )
 }
 \arguments{
@@ -28,6 +29,8 @@ select(
 \item{on_change}{called with the new value string on selection}
 
 \item{option_h}{height of each option row in pixels}
+
+\item{size}{font size of the label and options in logical pixels}
 
 \item{x,y}{top-left of the closed box}
 

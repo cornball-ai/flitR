@@ -13,14 +13,15 @@
 #' @param label text shown inside the button
 #' @param on_click function called with no arguments on each click
 #' @param bg,color rect color and label color
+#' @param size font size of the label in logical pixels
 #'
 #' @return A list of draw ops including a hit record.
 #' @export
 button <- function(id, x, y, w, h, label, on_click = NULL, bg = "#dddddd",
-                   color = "#000000") {
+                   color = "#000000", size = 14) {
     out <- list(
                 rect(x, y, w, h, bg),
-                text(x + 12, y + 10, label, color = color)
+                text(x + 12, y + 10, label, size = size, color = color)
     )
     if (!is.null(on_click)) {
         out[[length(out) + 1L]] <- list(
@@ -48,12 +49,13 @@ button <- function(id, x, y, w, h, label, on_click = NULL, bg = "#dddddd",
 #'   delete, etc.)
 #' @param placeholder text shown when `value == ""`
 #' @param bg,color,border colors
+#' @param size font size in logical pixels
 #'
 #' @return A list of draw ops including a hit record.
 #' @export
 input <- function(id, x, y, w, h, value = "", on_change = NULL,
                   placeholder = "", bg = "#ffffff", color = "#222222",
-                  border = "#bbbbbb") {
+                  border = "#bbbbbb", size = 14) {
     id <- as.character(id)[1L]
     is_focused <- identical(.flitR_env$focused_input, id)
     if (nchar(value) > 0) {
@@ -70,14 +72,14 @@ input <- function(id, x, y, w, h, value = "", on_change = NULL,
     out <- list(
                 rect(x, y, w, h, border), # outer border
                 rect(x + 1, y + 1, w - 2, h - 2, bg), # inner background
-                text(x + 8, y + (h - 14) / 2, shown, size = 14, color = shown_color)
+                text(x + 8, y + (h - size) / 2, shown, size = size, color = shown_color)
     )
     if (is_focused) {
-        m <- text_measurement(list(text = value, size = 14))
+        m <- text_measurement(list(text = value, size = size))
         if (!is.null(m)) {
             cursor_dx <- m$width
         } else {
-            cursor_dx <- nchar(value) * 14 * 0.55
+            cursor_dx <- nchar(value) * size * 0.55
         }
         out[[length(out) + 1L]] <- rect(x + 8 + cursor_dx, y + 6, 1.5,
                                         h - 12, color)
@@ -293,12 +295,14 @@ textarea <- function(id, x, y, w, h, value = "", on_change = NULL,
 #' @param on_change called with the new value string on selection
 #' @param option_h height of each option row in pixels
 #' @param bg,color,border colors
+#' @param size font size of the label and options in logical pixels
 #'
 #' @return A list of draw ops including hit records.
 #' @export
 select <- function(id, x, y, w, h, choices = character(0), value = NULL,
                    on_change = NULL, option_h = 28L,
-                   bg = "#ffffff", color = "#222222", border = "#bbbbbb") {
+                   bg = "#ffffff", color = "#222222", border = "#bbbbbb",
+                   size = 14) {
     id      <- as.character(id)[1L]
     is_open <- isTRUE(.flitR_env$dropdowns[[id]]$open)
 
@@ -310,7 +314,7 @@ select <- function(id, x, y, w, h, choices = character(0), value = NULL,
     out <- list(
         rect(x, y, w, h, border),
         rect(x + 1, y + 1, w - 2, h - 2, bg),
-        text(x + 8, y + (h - 14) / 2, label, size = 14, color = color),
+        text(x + 8, y + (h - size) / 2, label, size = size, color = color),
         text(x + w - 18, y + (h - 14) / 2, if (is_open) "^" else "v",
              size = 10, color = "#888888"),
         list(op = "hit", id = id,
@@ -337,7 +341,7 @@ select <- function(id, x, y, w, h, choices = character(0), value = NULL,
                 out <- c(out, list(rect(x + 1, opt_y, w - 2, option_h, "#e8f0fe")))
             }
             out <- c(out, list(
-                text(x + 8, opt_y + (option_h - 14) / 2, opt_label, size = 14, color = color)
+                text(x + 8, opt_y + (option_h - size) / 2, opt_label, size = size, color = color)
             ))
             click_fn <- local({
                 v <- opt_val

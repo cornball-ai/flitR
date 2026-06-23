@@ -3,8 +3,20 @@
 \alias{input}
 \title{Single-line text input}
 \usage{
-input(id, x, y, w, h, value = "", on_change = NULL, placeholder = "",
-      bg = "#ffffff", color = "#222222", border = "#bbbbbb")
+input(
+  id,
+  x,
+  y,
+  w,
+  h,
+  value = "",
+  on_change = NULL,
+  placeholder = "",
+  bg = "#ffffff",
+  color = "#222222",
+  border = "#bbbbbb",
+  size = 14
+)
 }
 \arguments{
 \item{id}{stable string identifying this input}
@@ -15,6 +27,8 @@ input(id, x, y, w, h, value = "", on_change = NULL, placeholder = "",
 delete, etc.)}
 
 \item{placeholder}{text shown when `value == ""`}
+
+\item{size}{font size in logical pixels}
 
 \item{x,y}{top-left}
 
