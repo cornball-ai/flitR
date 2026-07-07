@@ -65,7 +65,7 @@ engine_url <- function(platform = flitR_platform(),
 # our own GitHub release alongside per-platform engine archives. The
 # kernel must match the engine commit; both move together.
 flitR_assets_url <- function() {
-  paste0("https://github.com/TroyHernandez/flitR/releases/download/",
+  paste0("https://github.com/cornball-ai/flitR/releases/download/",
          "engine-", substr(.engine_commit, 1L, 10L),
          "/flitR-assets.tar.gz")
 }
