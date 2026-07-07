@@ -1,7 +1,7 @@
 Package: flitR
 Type: Package
 Title: R-Native UI Framework Backed by the Flutter Engine
-Version: 0.0.0.9002
+Version: 0.0.1.1
 Authors@R: c(
     person("Troy", "Hernandez", email = "troy@cornball.ai",
            role = c("aut", "cre"),
