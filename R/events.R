@@ -61,8 +61,15 @@ run <- function(timeout_s = 0.05) {
     invisible(NULL)
 }
 
-# Pushes a scene to the daemon as a length-prefixed JSON message. Used by
-# both the interactive run() loop and the one-shot show() path.
+#' Push a scene to the daemon
+#'
+#' Length-prefixed JSON over the daemon socket. Exported for external
+#' drivers (e.g. glinty's native backend) that own the event loop.
+#'
+#' @param conn the daemon socket connection (see [ensure_window()])
+#' @param scene a flitR_scene from [scene()]
+#' @return invisible(NULL)
+#' @export
 send_scene_to_conn <- function(conn, scene) {
     payload <- charToRaw(jsonlite::toJSON(unclass(scene), auto_unbox = TRUE))
     writeBin(as.integer(length(payload)), conn, size = 4L, endian = "big")
@@ -71,7 +78,14 @@ send_scene_to_conn <- function(conn, scene) {
     invisible(NULL)
 }
 
-# Reads one length-prefixed message from the daemon.
+#' Read one framed message from the daemon
+#'
+#' Blocking read of a length-prefixed JSON message; gate calls with
+#' socketSelect(). Returns NULL when the daemon has gone away.
+#'
+#' @param conn the daemon socket connection
+#' @return character JSON, or NULL on EOF
+#' @export
 read_framed_message <- function(conn) {
     bytes <- readBin(conn, raw(), n = 4L)
     if (length(bytes) != 4L) {
@@ -96,6 +110,17 @@ read_framed_message <- function(conn) {
 # hit zones (button / input / checkbox / slider); char and key events on
 # a focused input get routed to that input first; everything else fans
 # out to globally-registered handlers via on_key() / on_scroll() / etc.
+
+#' Dispatch one daemon event
+#'
+#' Parses an event message (from [read_framed_message()]) and routes
+#' it through flitR's widget dispatch: click hit-testing, input focus
+#' and typing, slider drags, measurement caching, and the global
+#' on_*() handlers. Exported for external drivers.
+#'
+#' @param json character event JSON from the daemon
+#' @return invisible(NULL)
+#' @export
 handle_event_json <- function(json) {
     evt <- tryCatch(jsonlite::fromJSON(json, simplifyVector = TRUE),
                     error = function(e) NULL)
@@ -266,3 +291,36 @@ handle_input_key <- function(key) {
     FALSE
 }
 
+
+#' Has the render state been dirtied?
+#'
+#' External drivers (e.g. glinty's native backend) poll this to know
+#' when flitR-internal state changes (focus, blur, text measurement
+#' corrections) require a scene rebuild.
+#'
+#' @return logical
+#' @export
+render_dirty <- function() {
+    isTRUE(.flitR_env$dirty)
+}
+
+#' Mark the render state clean
+#'
+#' @return invisible(NULL)
+#' @export
+render_clean <- function() {
+    .flitR_env$dirty <- FALSE
+    invisible(NULL)
+}
+
+#' Clear registered widget hit zones
+#'
+#' External drivers must call this before rebuilding a scene, or
+#' stale hit zones from the previous frame linger.
+#'
+#' @return invisible(NULL)
+#' @export
+reset_widgets <- function() {
+    .flitR_env$widgets <- list()
+    invisible(NULL)
+}
