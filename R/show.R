@@ -61,6 +61,15 @@ close_window <- function() {
     invisible(NULL)
 }
 
+
+#' Ensure the daemon window is running
+#'
+#' Spawns the flitR_window daemon if needed and returns the cached
+#' socket connection. Exported for external drivers that run their
+#' own event loop instead of [run()].
+#'
+#' @return a socket connection to the daemon
+#' @export
 ensure_window <- function() {
     conn <- .flitR_env$conn
     if (!is.null(conn) && tryCatch(isOpen(conn), error = function(e) FALSE)) {

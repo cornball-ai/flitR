@@ -121,7 +121,7 @@ op_x_min <- function(op) if (is.null(op$x)) 0 else op$x
 op_y_min <- function(op) if (is.null(op$y)) 0 else op$y
 
 op_x_max <- function(op) {
-    if (op$op == "rect" || op$op == "hit") {
+    if (op$op %in% c("rect", "hit", "image")) {
         return(op$x + op$w)
     }
     if (op$op == "text") {
@@ -137,7 +137,7 @@ op_x_max <- function(op) {
 }
 
 op_y_max <- function(op) {
-    if (op$op == "rect" || op$op == "hit") {
+    if (op$op %in% c("rect", "hit", "image")) {
         return(op$y + op$h)
     }
     if (op$op == "text") {

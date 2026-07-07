@@ -31,6 +31,14 @@ const String _readyChannel = 'flitR/ready';
 
 Map<String, dynamic>? _pendingScene;
 
+// Decoded images keyed by their base64 payload. Bounded FIFO: plots
+// re-render with fresh payloads, so old entries must be disposed or
+// the engine leaks a bitmap per frame.
+const int _imageCacheMax = 8;
+final Map<String, ui.Image> _imageCache = <String, ui.Image>{};
+final List<String> _imageCacheOrder = <String>[];
+final Set<String> _imageDecoding = <String>{};
+
 void main() {
   ui.PlatformDispatcher.instance.onPlatformMessage = _onPlatformMessage;
   ui.PlatformDispatcher.instance.onBeginFrame = _onBeginFrame;
@@ -138,6 +146,31 @@ void _runOp(ui.Canvas canvas, Map<String, dynamic> op) {
         );
       }
       break;
+    case 'image':
+      final String data = (op['data'] as String?) ?? '';
+      final ui.Rect dst = ui.Rect.fromLTWH(
+        (op['x'] as num).toDouble(),
+        (op['y'] as num).toDouble(),
+        (op['w'] as num).toDouble(),
+        (op['h'] as num).toDouble(),
+      );
+      final ui.Image? img = _imageCache[data];
+      if (img != null) {
+        canvas.drawImageRect(
+          img,
+          ui.Rect.fromLTWH(
+              0, 0, img.width.toDouble(), img.height.toDouble()),
+          dst,
+          ui.Paint(),
+        );
+      } else {
+        // Placeholder while the async decode runs; the completed
+        // decode schedules a frame and the held scene redraws with
+        // the real bitmap.
+        canvas.drawRect(dst, ui.Paint()..color = const ui.Color(0x11000000));
+        _decodeImage(data);
+      }
+      break;
     case 'text':
       final String txt = (op['text'] as String?) ?? '';
       final double size = (op['size'] as num?)?.toDouble() ?? 14.0;
@@ -162,6 +195,30 @@ void _runOp(ui.Canvas canvas, Map<String, dynamic> op) {
       break;
     default:
       break;
+  }
+}
+
+void _decodeImage(String data) {
+  if (data.isEmpty || _imageDecoding.contains(data)) return;
+  _imageDecoding.add(data);
+  try {
+    final Uint8List bytes = base64Decode(data);
+    ui.instantiateImageCodec(bytes).then((ui.Codec codec) async {
+      final ui.FrameInfo frame = await codec.getNextFrame();
+      codec.dispose();
+      _imageCache[data] = frame.image;
+      _imageCacheOrder.add(data);
+      while (_imageCacheOrder.length > _imageCacheMax) {
+        final String oldest = _imageCacheOrder.removeAt(0);
+        _imageCache.remove(oldest)?.dispose();
+      }
+      _imageDecoding.remove(data);
+      ui.PlatformDispatcher.instance.scheduleFrame();
+    }).catchError((Object e) {
+      _imageDecoding.remove(data);
+    });
+  } catch (e) {
+    _imageDecoding.remove(data);
   }
 }
 
