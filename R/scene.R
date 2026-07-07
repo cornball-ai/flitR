@@ -110,6 +110,28 @@ text <- function(x, y, text, size = 14, color = "#000000") {
          color = normalize_color(color))
 }
 
+#' @rdname flitR_ops
+#' @param png a raw vector of PNG bytes, a path to a PNG file, or a
+#'   base64 string of PNG bytes (passed through as-is)
+#' @export
+image <- function(x, y, w, h, png) {
+    if (is.character(png) && length(png) == 1L && file.exists(png)) {
+        png <- readBin(png, "raw", file.info(png)$size)
+    }
+    data <- if (is.raw(png)) {
+        jsonlite::base64_enc(png)
+    } else if (is.character(png) && length(png) == 1L) {
+        png
+    } else {
+        stop("png must be raw PNG bytes, a PNG path, or a base64 string",
+             call. = FALSE)
+    }
+    list(op = "image",
+         x = as.numeric(x), y = as.numeric(y),
+         w = as.numeric(w), h = as.numeric(h),
+         data = gsub("[\r\n]", "", data))
+}
+
 normalize_color <- function(c) {
     if (length(c) != 1 || !is.character(c)) {
         stop("color must be a single string", call. = FALSE)

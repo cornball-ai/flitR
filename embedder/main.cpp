@@ -166,6 +166,15 @@ int main(int argc, char** argv) {
       capture.cv.wait_for(lock, std::chrono::milliseconds(50),
                            [&] { return capture.ready; });
     }
+
+    // Async ops (image decodes) schedule follow-up frames after the
+    // first present. Settle briefly and keep the LAST presented frame
+    // so the output reflects completed decodes, not placeholders.
+    const auto settle = std::chrono::steady_clock::now() +
+                        std::chrono::milliseconds(1200);
+    while (std::chrono::steady_clock::now() < settle) {
+      capture.cv.wait_for(lock, std::chrono::milliseconds(100));
+    }
   }
 
   FlutterEngineShutdown(engine);

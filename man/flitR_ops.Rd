@@ -5,6 +5,7 @@
 \alias{rect}
 \alias{rrect}
 \alias{text}
+\alias{image}
 \title{Draw operations}
 \usage{
 clear(color = "#FFFFFF")
@@ -14,6 +15,8 @@ rect(x, y, w, h, color = "#000000")
 rrect(x, y, w, h, r = 6, color = "#000000", border = NULL, bw = 1)
 
 text(x, y, text, size = 14, color = "#000000")
+
+image(x, y, w, h, png)
 }
 \arguments{
 \item{color}{color string, either a hex literal `"#RRGGBB"` /
@@ -28,6 +31,9 @@ text(x, y, text, size = 14, color = "#000000")
 \item{text}{string to draw}
 
 \item{size}{font size in logical pixels}
+
+\item{png}{a raw vector of PNG bytes, a path to a PNG file, or a
+base64 string of PNG bytes (passed through as-is)}
 
 \item{x,y}{top-left corner in logical pixels}
 
