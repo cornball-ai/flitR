@@ -29,6 +29,11 @@ scene <- function(..., width = 800, height = 600) {
     }
     ops <- Filter(function(o) !identical(o$op, "hit"), ops)
 
+    # Overlay ops (popups) draw last so they paint on top; draw order
+    # is z-order for the shim.
+    is_overlay <- vapply(ops, function(o) isTRUE(o$overlay), logical(1L))
+    ops <- c(ops[!is_overlay], ops[is_overlay])
+
     structure(
               list(width = as.numeric(width), height = as.numeric(height), ops = ops),
               class = "flitR_scene"

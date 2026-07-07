@@ -1,7 +1,7 @@
 Package: flitR
 Type: Package
 Title: R-Native UI Framework Backed by the Flutter Engine
-Version: 0.0.1.1
+Version: 0.0.1.2
 Authors@R: c(
     person("Troy", "Hernandez", email = "troy@cornball.ai",
            role = c("aut", "cre"),
@@ -13,5 +13,7 @@ Description: A small R-native UI framework, authored in R, shipped as
 License: MIT + file LICENSE
 Encoding: UTF-8
 Imports: jsonlite
+Suggests:
+    tinytest
 SystemRequirements: C++17, Flutter Engine, Flutter SDK 3.41 (build-time only)
 RoxygenNote: 7.3.2

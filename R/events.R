@@ -169,7 +169,16 @@ call_handler <- function(kind, ...) {
 }
 
 dispatch_click <- function(x, y) {
-    for (w in .flitR_env$widgets) {
+    widgets <- .flitR_env$widgets
+    # Higher z scans first (popups over base widgets); stable within a
+    # z level, so registration order still decides between plain widgets.
+    if (length(widgets) > 1L) {
+        zs <- vapply(widgets, function(w) {
+            if (is.null(w$z)) 0 else as.numeric(w$z)
+        }, numeric(1L))
+        widgets <- widgets[order(-zs)]
+    }
+    for (w in widgets) {
         if (x >= w$x && x < w$x + w$w && y >= w$y && y < w$y + w$h) {
             if (!is.null(w$slider)) {
                 s <- w$slider
@@ -188,9 +197,13 @@ dispatch_click <- function(x, y) {
         }
     }
     # Click landed outside any widget. Blur the focused input so the next
-    # keystroke doesn't keep going into it.
+    # keystroke doesn't keep going into it, and close any open select.
     if (!is.null(.flitR_env$focused_input)) {
         .flitR_env$focused_input <- NULL
+        .flitR_env$dirty <- TRUE
+    }
+    if (!is.null(.flitR_env$open_select)) {
+        .flitR_env$open_select <- NULL
         .flitR_env$dirty <- TRUE
     }
     invisible(NULL)
