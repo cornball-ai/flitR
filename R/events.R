@@ -220,7 +220,14 @@ handle_input_char <- function(cp) {
     if (is.null(w) || is.null(w$input)) {
         return(invisible(NULL))
     }
-    new_val <- paste0(w$input$value, intToUtf8(cp))
+    ch <- intToUtf8(cp)
+    new_val <- paste0(w$input$value, ch)
+    # Per-widget character filters (number widget): reject chars that
+    # would make the value invalid, before they ever reach on_change.
+    if (identical(w$input$filter, "numeric") &&
+        !grepl("^-?[0-9]*\\.?[0-9]*$", new_val)) {
+        return(invisible(NULL))
+    }
     # Cache so successive chars in the same tick compose, before the next
     # rebuild reads back from the user's state cell.
     .flitR_env$widgets[[fid]]$input$value <- new_val
@@ -294,6 +301,16 @@ handle_input_key <- function(key) {
                      error = function(e) message("flitR input error: ",
                     conditionMessage(e)))
         }
+        return(TRUE)
+    }
+    if (key == .GLFW_KEY_ENTER && isTRUE(w$input$multiline)) {
+        # Multiline inputs (textarea): Enter inserts a newline instead
+        # of blurring. Esc still blurs.
+        new_val <- paste0(w$input$value, "\n")
+        .flitR_env$widgets[[fid]]$input$value <- new_val
+        tryCatch(w$input$on_change(new_val),
+                 error = function(e) message("flitR input error: ",
+                conditionMessage(e)))
         return(TRUE)
     }
     if (key == .GLFW_KEY_ENTER || key == .GLFW_KEY_ESCAPE) {
