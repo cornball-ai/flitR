@@ -183,3 +183,91 @@ slider <- function(id, x, y, w, h, value = 0, min = 0, max = 1,
     out
 }
 
+
+#' Select dropdown
+#'
+#' Closed: a bordered box showing the current choice and a chevron.
+#' Clicking opens a popup of choices drawn as an overlay on top of
+#' surrounding content (no layout reflow); clicking a choice calls
+#' on_change(value) and closes. Clicking anywhere else closes. The
+#' popup opens downward and does not avoid the window edge.
+#'
+#' @param id widget id
+#' @param x,y top-left corner in logical pixels
+#' @param w,h box size in logical pixels
+#' @param value current value (defaults to the first choice)
+#' @param choices character vector of values; names are display labels
+#' @param on_change function(value) called when a choice is picked
+#' @param bg background color
+#' @param color text color
+#' @param border border color
+#' @return A list of draw ops (with overlay popup ops while open)
+#' @export
+select <- function(id, x, y, w, h = 32, value = NULL,
+                   choices = character(0), on_change = NULL,
+                   bg = "#FFFFFF", color = "#222222",
+                   border = "#888888") {
+    if (is.null(names(choices))) {
+        names(choices) <- choices
+    }
+    if (is.null(value) && length(choices) > 0L) {
+        value <- choices[[1L]]
+    }
+    label <- ""
+    if (length(choices) > 0L) {
+        idx <- match(value, choices)
+        label <- if (is.na(idx)) as.character(value) else names(choices)[[idx]]
+    }
+
+    open <- identical(.flitR_env$open_select, id)
+
+    out <- list(
+        rect(x, y, w, h, border),
+        rect(x + 1, y + 1, w - 2, h - 2, bg),
+        text(x + 8, y + (h - 14) / 2, label, size = 14, color = color),
+        text(x + w - 18, y + (h - 14) / 2, if (open) "^" else "v",
+             size = 14, color = border),
+        list(op = "hit", id = id,
+             x = as.numeric(x), y = as.numeric(y),
+             w = as.numeric(w), h = as.numeric(h),
+             on_click = function() {
+                 .flitR_env$open_select <- if (open) NULL else id
+                 .flitR_env$dirty <- TRUE
+             })
+    )
+
+    if (open && length(choices) > 0L) {
+        row_h <- 26
+        py <- y + h + 2
+        ph <- row_h * length(choices)
+        frame <- rect(x, py, w, ph + 2, border)
+        frame$overlay <- TRUE
+        inner <- rect(x + 1, py + 1, w - 2, ph, bg)
+        inner$overlay <- TRUE
+        out <- c(out, list(frame, inner))
+        for (i in seq_along(choices)) {
+            ry <- py + 1 + (i - 1) * row_h
+            row_text <- text(x + 8, ry + (row_h - 14) / 2,
+                             names(choices)[[i]], size = 14, color = color)
+            row_text$overlay <- TRUE
+            row_hit <- list(
+                op = "hit", id = paste0(id, "_opt", i),
+                x = as.numeric(x), y = as.numeric(ry),
+                w = as.numeric(w), h = as.numeric(row_h),
+                z = 1, overlay = TRUE,
+                on_click = local({
+                    v <- choices[[i]]
+                    function() {
+                        .flitR_env$open_select <- NULL
+                        .flitR_env$dirty <- TRUE
+                        if (is.function(on_change)) {
+                            on_change(v)
+                        }
+                    }
+                })
+            )
+            out <- c(out, list(row_text, row_hit))
+        }
+    }
+    out
+}

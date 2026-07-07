@@ -13,5 +13,7 @@ Description: A small R-native UI framework, authored in R, shipped as
 License: MIT + file LICENSE
 Encoding: UTF-8
 Imports: jsonlite
+Suggests:
+    tinytest
 SystemRequirements: C++17, Flutter Engine, Flutter SDK 3.41 (build-time only)
 RoxygenNote: 7.3.2

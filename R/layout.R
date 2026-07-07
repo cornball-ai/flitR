@@ -102,7 +102,10 @@ translate_op <- function(op, dx, dy) {
 }
 
 # Bounding box of a flat list of ops, in their declared coords.
+# Overlay ops (popups) are excluded: they draw on top of other content
+# and must not reflow the layout around them.
 bbox <- function(ops) {
+    ops <- Filter(function(o) !isTRUE(o$overlay), ops)
     if (length(ops) == 0L) {
         return(list(x_min = 0, y_min = 0, x_max = 0, y_max = 0,
                     width = 0, height = 0))
