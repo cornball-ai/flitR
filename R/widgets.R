@@ -271,3 +271,138 @@ select <- function(id, x, y, w, h = 32, value = NULL,
     }
     out
 }
+
+#' Multi-line text input
+#'
+#' Like [input()], but Enter inserts a newline instead of blurring
+#' (Escape still blurs). The value renders with hard line breaks; the
+#' caret sits at the end of the last line. Same append/backspace
+#' editing model as input(): no cursor movement.
+#'
+#' @param id stable string identifying this input
+#' @param x,y top-left
+#' @param w width in logical pixels
+#' @param rows visible line count (sets the height)
+#' @param value current text to display (may contain newlines)
+#' @param on_change called with the new string after each edit
+#' @param placeholder text shown when `value == ""`
+#' @param bg,color,border colors
+#'
+#' @return A list of draw ops including a hit record.
+#' @export
+textarea <- function(id, x, y, w, rows = 4, value = "", on_change = NULL,
+                     placeholder = "", bg = "#ffffff", color = "#222222",
+                     border = "#bbbbbb") {
+    id <- as.character(id)[1L]
+    line_h <- 20
+    h <- rows * line_h + 12
+    is_focused <- identical(.flitR_env$focused_input, id)
+    if (nchar(value) > 0) {
+        shown <- value
+        shown_color <- color
+    } else {
+        shown <- placeholder
+        shown_color <- "#999999"
+    }
+
+    out <- list(
+        rect(x, y, w, h, border),
+        rect(x + 1, y + 1, w - 2, h - 2, bg),
+        text(x + 8, y + 6, shown, size = 14, color = shown_color)
+    )
+    if (is_focused) {
+        # caret at the end of the LAST line: x from that line's width,
+        # y from the number of preceding lines
+        n_breaks <- lengths(regmatches(value, gregexpr("\n", value,
+            fixed = TRUE)))
+        last_line <- sub(".*\n", "", value)
+        m <- text_measurement(list(text = last_line, size = 14))
+        if (!is.null(m)) {
+            cursor_dx <- m$width
+        } else {
+            cursor_dx <- nchar(last_line) * 14 * 0.55
+        }
+        out[[length(out) + 1L]] <- rect(x + 8 + cursor_dx,
+            y + 6 + n_breaks * line_h, 1.5, line_h - 4, color)
+    }
+    if (!is.null(on_change)) {
+        out[[length(out) + 1L]] <- list(
+            op = "hit", id = id,
+            x = as.numeric(x), y = as.numeric(y),
+            w = as.numeric(w), h = as.numeric(h),
+            on_click = function() {
+                .flitR_env$focused_input <- id
+                .flitR_env$dirty <- TRUE
+            },
+            input = list(value = value, on_change = on_change,
+                multiline = TRUE)
+        )
+    }
+    out
+}
+
+#' Numeric input
+#'
+#' An [input()] variant that only accepts characters forming a valid
+#' number (digits, one leading minus, one dot). on_change receives
+#' the parsed numeric; while the text is mid-edit (e.g. "-" or "3."),
+#' it receives NA and consumers should guard. min/max are accepted
+#' for API symmetry but not enforced.
+#'
+#' @param id stable string identifying this input
+#' @param x,y top-left
+#' @param w,h size
+#' @param value current numeric value (displayed as text)
+#' @param min,max accepted but not enforced
+#' @param on_change called with the parsed numeric after each edit
+#' @param bg,color,border colors
+#'
+#' @return A list of draw ops including a hit record.
+#' @export
+number <- function(id, x, y, w, h = 32, value = NULL, min = NULL,
+                   max = NULL, on_change = NULL, bg = "#ffffff",
+                   color = "#222222", border = "#bbbbbb") {
+    id <- as.character(id)[1L]
+    shown_value <- if (is.null(value) || is.na(value)) {
+        ""
+    } else {
+        as.character(value)
+    }
+    is_focused <- identical(.flitR_env$focused_input, id)
+
+    out <- list(
+        rect(x, y, w, h, border),
+        rect(x + 1, y + 1, w - 2, h - 2, bg),
+        text(x + 8, y + (h - 14) / 2, shown_value, size = 14,
+            color = color)
+    )
+    if (is_focused) {
+        m <- text_measurement(list(text = shown_value, size = 14))
+        if (!is.null(m)) {
+            cursor_dx <- m$width
+        } else {
+            cursor_dx <- nchar(shown_value) * 14 * 0.55
+        }
+        out[[length(out) + 1L]] <- rect(x + 8 + cursor_dx, y + 6, 1.5,
+            h - 12, color)
+    }
+    if (!is.null(on_change)) {
+        out[[length(out) + 1L]] <- list(
+            op = "hit", id = id,
+            x = as.numeric(x), y = as.numeric(y),
+            w = as.numeric(w), h = as.numeric(h),
+            on_click = function() {
+                .flitR_env$focused_input <- id
+                .flitR_env$dirty <- TRUE
+            },
+            input = list(
+                value = shown_value,
+                on_change = function(v) {
+                    on_change(suppressWarnings(as.numeric(v)))
+                },
+                filter = "numeric"
+            )
+        )
+    }
+    out
+}
