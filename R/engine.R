@@ -162,7 +162,32 @@ fetch_assets_archive <- function(dest, quiet = FALSE) {
   url <- flitR_assets_url()
   tmp <- tempfile(fileext = ".tar.gz")
   on.exit(unlink(tmp), add = TRUE)
-  utils::download.file(url, tmp, mode = "wb", quiet = quiet)
+  ok <- tryCatch({
+    utils::download.file(url, tmp, mode = "wb", quiet = quiet)
+    TRUE
+  }, error = function(e) FALSE, warning = function(w) FALSE)
+  if (!ok || !file.exists(tmp) || file.size(tmp) == 0) {
+    # Private repo: anonymous release downloads 404. Fall back to the
+    # gh CLI, which carries the user's GitHub auth.
+    gh <- Sys.which("gh")
+    if (!nzchar(gh)) {
+      stop("flitR: could not download the assets bundle from ", url,
+           "\n  If the flitR repo is private, install the gh CLI and",
+           " authenticate (gh auth login), then retry.", call. = FALSE)
+    }
+    if (!quiet) message("Anonymous download failed; retrying via gh CLI...")
+    tag <- paste0("engine-", substr(.engine_commit, 1L, 10L))
+    dl_dir <- tempfile("flitR-assets-")
+    dir.create(dl_dir)
+    status <- system2(gh, c("release", "download", tag,
+                            "-R", "cornball-ai/flitR",
+                            "-D", shQuote(dl_dir), "--clobber"))
+    got <- file.path(dl_dir, "flitR-assets.tar.gz")
+    if (!identical(status, 0L) || !file.exists(got)) {
+      stop("flitR: gh CLI download failed for release ", tag, call. = FALSE)
+    }
+    file.copy(got, tmp, overwrite = TRUE)
+  }
   utils::untar(tmp, exdir = dest)
 }
 
