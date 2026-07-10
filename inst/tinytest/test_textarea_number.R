@@ -55,8 +55,10 @@ ops <- flitR:::flatten_ops(list(textarea("t2", 0, 0, w = 100, rows = 3,
     value = "ab\ncd", on_change = function(v) NULL)))
 rects <- Filter(function(o) identical(o$op, "rect"), ops)
 caret <- rects[[length(rects)]]
-# one newline -> second line; line_h = size(14) * line_height(1.6)
-expect_equal(caret$y, 6 + 1 * (14 * 1.6))
+# one newline -> second display line; caret y = py + line_h + 2,
+# line_h = size(14) * line_height(1.6)
+expect_equal(caret$y, 6 + 1 * (14 * 1.6) + 2)
+expect_equal(caret$h, 14) # caret height tracks the font size
 
 # --- single-line input: Enter still blurs (regression) ---
 reset()

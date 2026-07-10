@@ -278,9 +278,14 @@ select <- function(id, x, y, w, h = 32, value = NULL,
 #' Multi-line text input
 #'
 #' Like [input()], but Enter inserts a newline instead of blurring
-#' (Escape still blurs). The value renders with hard line breaks; the
-#' caret sits at the end of the last line. Same append/backspace
-#' editing model as input(): no cursor movement.
+#' (Escape still blurs). The value renders across `rows` visible lines;
+#' the caret sits at the end of the last display line. Same append/
+#' backspace editing model as input(): no cursor movement.
+#'
+#' With `wrap = TRUE` (the default) long lines soft-wrap at word
+#' boundaries to fit the width, in addition to hard `\\n` breaks; with
+#' `wrap = FALSE` only hard newlines break lines and long lines run
+#' past the right edge.
 #'
 #' @param id stable string identifying this input
 #' @param x,y top-left
@@ -292,43 +297,54 @@ select <- function(id, x, y, w, h = 32, value = NULL,
 #' @param bg,color,border colors
 #' @param size font size in logical pixels
 #' @param line_height line spacing as a multiple of `size`
+#' @param wrap soft-wrap long lines at word boundaries (default TRUE)
 #'
 #' @return A list of draw ops including a hit record.
 #' @export
 textarea <- function(id, x, y, w, rows = 4, value = "", on_change = NULL,
                      placeholder = "", bg = "#ffffff", color = "#222222",
-                     border = "#bbbbbb", size = 14, line_height = 1.6) {
+                     border = "#bbbbbb", size = 14, line_height = 1.6,
+                     wrap = TRUE) {
     id <- as.character(id)[1L]
+    px <- 8
+    py <- 6
     line_h <- size * line_height
     h <- rows * line_h + 12
     is_focused <- identical(.flitR_env$focused_input, id)
-    if (nchar(value) > 0) {
-        shown <- value
-        shown_color <- color
+
+    # Display lines: soft-wrap within the width, or split on hard
+    # newlines only. .wrap_text always returns at least one line.
+    lines <- if (isTRUE(wrap)) {
+        .wrap_text(value, w - px * 2, size)
+    } else if (nzchar(value)) {
+        as.list(strsplit(value, "\n", fixed = TRUE)[[1L]])
     } else {
-        shown <- placeholder
-        shown_color <- "#999999"
+        list("")
     }
 
     out <- list(
         rect(x, y, w, h, border),
-        rect(x + 1, y + 1, w - 2, h - 2, bg),
-        text(x + 8, y + 6, shown, size = size, color = shown_color)
+        rect(x + 1, y + 1, w - 2, h - 2, bg)
     )
-    if (is_focused) {
-        # caret at the end of the LAST line: x from that line's width,
-        # y from the number of preceding lines
-        n_breaks <- lengths(regmatches(value, gregexpr("\n", value,
-            fixed = TRUE)))
-        last_line <- sub(".*\n", "", value)
-        m <- text_measurement(list(text = last_line, size = size))
-        if (!is.null(m)) {
-            cursor_dx <- m$width
-        } else {
-            cursor_dx <- nchar(last_line) * size * 0.55
+    if (!nzchar(value) && nzchar(placeholder)) {
+        out[[length(out) + 1L]] <- text(x + px, y + py, placeholder,
+            size = size, color = "#999999")
+    } else {
+        for (i in seq_along(lines)) {
+            ly <- y + py + (i - 1L) * line_h
+            if (ly >= y + h) break # clip to the visible box
+            out[[length(out) + 1L]] <- text(x + px, ly, lines[[i]],
+                size = size, color = color)
         }
-        out[[length(out) + 1L]] <- rect(x + 8 + cursor_dx,
-            y + 6 + n_breaks * line_h, 1.5, line_h - 4, color)
+    }
+    if (is_focused) {
+        last <- if (length(lines) > 0L) lines[[length(lines)]] else ""
+        last_i <- max(1L, length(lines))
+        cy <- y + py + (last_i - 1L) * line_h
+        m <- text_measurement(list(text = last, size = size))
+        cursor_dx <- if (!is.null(m)) m$width else nchar(last) * size * 0.55
+        out[[length(out) + 1L]] <- rect(x + px + cursor_dx, cy + 2, 1.5,
+            size, color)
     }
     if (!is.null(on_change)) {
         out[[length(out) + 1L]] <- list(
@@ -344,6 +360,36 @@ textarea <- function(id, x, y, w, rows = 4, value = "", on_change = NULL,
         )
     }
     out
+}
+
+# Soft-wraps `value` to lines fitting `max_px`, splitting on hard
+# newlines first, then at word boundaries (falling back to a hard
+# character break for words longer than the line). Width is estimated
+# from the size*0.55 glyph heuristic; on the next frame the shim's
+# real measurements refine layout for the caller. Always returns at
+# least one line. Ported from Jorge's PR #2.
+.wrap_text <- function(value, max_px, size) {
+    if (!nzchar(value)) {
+        return(list(""))
+    }
+    max_chars <- max(1L, floor(max_px / (size * 0.55)))
+    raw_lines <- strsplit(value, "\n", fixed = TRUE)[[1L]]
+    out <- character(0)
+    for (line in raw_lines) {
+        if (!nzchar(line)) {
+            out <- c(out, "")
+            next
+        }
+        while (nchar(line) > max_chars) {
+            sub <- substr(line, 1L, max_chars)
+            sp <- max(gregexpr(" ", sub, fixed = TRUE)[[1L]])
+            brk <- if (sp > 0L) sp else max_chars
+            out <- c(out, substr(line, 1L, brk))
+            line <- substr(line, brk + 1L, nchar(line))
+        }
+        out <- c(out, line)
+    }
+    as.list(out)
 }
 
 #' Numeric input
