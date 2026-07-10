@@ -31,6 +31,7 @@ run <- function(timeout_s = 0.05) {
             .flitR_env$dirty <- FALSE
             # Wipe widget hit zones; the builder re-registers them as it runs.
             .flitR_env$widgets <- list()
+            .flitR_env$scroll_zones <- list()
             sc <- tryCatch(.flitR_env$app_builder(),
                            error = function(e) {
                 message("flitR app builder error: ", conditionMessage(e))
@@ -145,7 +146,13 @@ handle_event_json <- function(json) {
            click = dispatch_click(evt$x, evt$y),
            key = call_handler("key", evt$key, evt$scancode, evt$action, evt$mods),
            char = call_handler("char", evt$codepoint),
-           scroll = call_handler("scroll", evt$x, evt$y, evt$dx, evt$dy),
+           scroll = {
+               # scroll zones consume events inside their bounds; the
+               # global handler only fires if none did.
+               if (!dispatch_scroll(evt$x, evt$y, evt$dx, evt$dy)) {
+                   call_handler("scroll", evt$x, evt$y, evt$dx, evt$dy)
+               }
+           },
            mouse_down = handle_mouse_down(evt$button, evt$x, evt$y, evt$mods),
            mouse_up = handle_mouse_up(evt$button, evt$x, evt$y, evt$mods),
            mouse_move = handle_mouse_move(evt$x, evt$y),
