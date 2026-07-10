@@ -10,6 +10,7 @@
 
 .flitR_env <- new.env(parent = emptyenv())
 .flitR_env$widgets <- list()
+.flitR_env$tick_hooks <- list()
 
 #' Show a scene in the persistent flitR window
 #'
