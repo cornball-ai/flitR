@@ -52,8 +52,8 @@ scroll(500, 500, 0, -3)        # outside the zone
 expect_equal(fired, c(500, 500, 0, -3))
 
 # --- content translates with scroll_y ---
-# NB: on_scroll sits before ... in the signature, so it must be named
-# when passing content positionally (else the first op binds to it).
+# on_scroll follows ... in the signature, so content passed
+# positionally always flows to ...; on_scroll is named-only.
 # Tall content (h=200) stays visible at both offsets.
 reset()
 ops0 <- scroll_view("s", 0, 0, w = 100, h = 100, scroll_y = 0,
@@ -67,4 +67,13 @@ ops1 <- (function() {
 y1 <- ops1[[2]]$y
 expect_equal(y0 - y1, 30) # content shifts up by scroll_y
 
+reset()
+
+# --- on_scroll after ... : positional content no longer binds to it ---
+reset()
+# no on_scroll named; the rect is positional content, not the handler
+ops <- scroll_view("p", 0, 0, w = 100, h = 100, rect(0, 0, 80, 40, "#000000"))
+expect_true("p" %in% names(env$scroll_zones))
+expect_equal(env$scroll_zones[["p"]]$content_h, 40) # content was seen
+expect_equal(length(ops), 2L) # bg + the visible content rect
 reset()

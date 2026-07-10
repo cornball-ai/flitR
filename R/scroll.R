@@ -19,16 +19,18 @@
 #' @param id stable string identifying this scroll zone
 #' @param x,y top-left of the viewport
 #' @param w,h size of the viewport
-#' @param scroll_y current vertical scroll offset in pixels (non-negative)
-#' @param on_scroll called as `on_scroll(dx, dy)` for scroll events in zone.
-#'   Typically increments the `scroll_y` state cell and clamps to content range.
 #' @param ... child ops or layouts, positioned from `(0, 0)`
+#' @param scroll_y current vertical scroll offset in pixels (non-negative);
+#'   pass by name (it follows `...`)
+#' @param on_scroll called as `on_scroll(dx, dy)` for scroll events in zone.
+#'   Typically increments the `scroll_y` state cell and clamps to content
+#'   range; pass by name (it follows `...`).
 #' @param bg background color drawn before content
 #'
 #' @return A list of draw ops.
 #' @export
-scroll_view <- function(id, x, y, w, h, scroll_y = 0, on_scroll = NULL,
-                        ..., bg = "#ffffff") {
+scroll_view <- function(id, x, y, w, h, ..., scroll_y = 0,
+                        on_scroll = NULL, bg = "#ffffff") {
     id <- as.character(id)[1L]
     sy <- max(0, as.numeric(scroll_y))
 
