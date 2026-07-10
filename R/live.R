@@ -53,6 +53,7 @@ live_run <- function(path, timeout_s = 0.05) {
             last_mtime <- info$mtime
         }
 
+        .run_tick_hooks()
         if (isTRUE(.flitR_env$dirty)) {
             .flitR_env$dirty <- FALSE
             .flitR_env$widgets      <- list()

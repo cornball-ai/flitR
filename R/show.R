@@ -12,6 +12,7 @@
 .flitR_env$widgets      <- list()
 .flitR_env$scroll_zones <- list()
 .flitR_env$dropdowns    <- list()
+.flitR_env$tick_hooks   <- list()
 
 #' Show a scene in the persistent flitR window
 #'
