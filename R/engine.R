@@ -51,10 +51,10 @@ engine_lib_name <- function(platform = flitR_platform()) {
 engine_url <- function(platform = flitR_platform(),
                         commit = .engine_commit) {
   archive <- switch(platform,
-    `linux-x64`    = "linux-x64-embedder.zip",
+    `linux-x64`    = "linux-x64/linux-x64-embedder.zip",
     `darwin-arm64` = "darwin-arm64-release/FlutterEmbedder.framework.zip",
     `darwin-x64`   = "darwin-x64-release/FlutterEmbedder.framework.zip",
-    `windows-x64`  = "windows-x64-embedder.zip",
+    `windows-x64`  = "windows-x64/windows-x64-embedder.zip",
     stop("flitR: unsupported platform '", platform, "'", call. = FALSE)
   )
   paste("https://storage.googleapis.com/flutter_infra_release/flutter",
