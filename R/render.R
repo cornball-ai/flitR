@@ -1,8 +1,15 @@
 #' Render a scene to a PNG file
 #'
-#' Serializes the scene, hands it to the bundled C++ embedder, and returns
-#' the path to the resulting PNG. Phase 0 of flitR ships only this offline
-#' renderer; live windows arrive once the engine threading model lands.
+#' Serializes the scene and hands it to the offline render-to-PNG embedder
+#' (`flitR_spike`), returning the path to the resulting PNG. This is an
+#' offline, windowless path -- handy for tests and snapshots; for live UI
+#' use [show()] / [run()].
+#'
+#' `flitR_spike` is a **dev-only** binary: it links `libflutter_engine.so`
+#' directly rather than `dlopen`-ing it, so it is not part of the shipped
+#' package. Build it once by configuring the embedder with
+#' `-DFLITR_BUILD_SPIKE=ON` (see `tools/run_spike.sh`); `render()` then
+#' picks it up from `embedder/build/` (or `FLITR_SPIKE_BINARY`).
 #'
 #' @param scene a `flitR_scene` from [scene()]
 #' @param output PNG path (defaults to a tempfile)
@@ -18,7 +25,7 @@ render <- function(scene, output = tempfile(fileext = ".png")) {
     on.exit(unlink(json_path), add = TRUE)
     writeLines(json, json_path)
 
-    paths <- engine_paths()
+    paths <- engine_paths(offline = TRUE)
     status <- system2(paths$binary,
                       args = c(shQuote(json_path),
                                shQuote(paths$assets),
@@ -39,21 +46,28 @@ render <- function(scene, output = tempfile(fileext = ".png")) {
 #   - icudtl.dat path, used directly by the engine
 # Lookup order: env-var override -> installed package -> R_user_dir
 # (where install_engine() drops things) -> dev-tree fallback.
-engine_paths <- function() {
-    bin <- Sys.getenv("FLITR_BINARY", "")
+#
+# `offline = TRUE` resolves the windowless render-to-PNG binary
+# (flitR_spike) instead of the windowed daemon (flitR_window). The spike
+# is dev-only and lives only in the build tree, never inst/bin.
+engine_paths <- function(offline = FALSE) {
+    bin_env <- if (offline) "FLITR_SPIKE_BINARY" else "FLITR_BINARY"
+    bin <- Sys.getenv(bin_env, "")
     engine_lib <- Sys.getenv("FLITR_ENGINE_LIB", "")
     assets <- Sys.getenv("FLITR_ASSETS", "")
     icu <- Sys.getenv("FLITR_ICU", "")
 
-    # Embedder binary lives in inst/bin (compiled at install time).
-    if (!nzchar(bin)) {
-        p <- system.file("bin", binary_basename(), package = "flitR")
+    # Embedder binary lives in inst/bin (compiled at install time). Only
+    # the windowed daemon is shipped there; the offline spike never is.
+    if (!nzchar(bin) && !offline) {
+        p <- system.file("bin", binary_basename(offline), package = "flitR")
         if (nzchar(p)) bin <- p
     }
     if (!nzchar(bin)) {
         bin <- find_first(c(
-            file.path(getwd(), "embedder", "build", "flitR_window"),
-            path.expand("~/flitR/embedder/build/flitR_window")
+            file.path(getwd(), "embedder", "build", binary_basename(offline)),
+            path.expand(file.path("~/flitR/embedder/build",
+                                  binary_basename(offline)))
         ))
     }
 
@@ -106,6 +120,12 @@ engine_paths <- function() {
              call. = FALSE)
     }
     if (!nzchar(bin) || !file.exists(bin)) {
+        if (offline) {
+            stop("flitR offline renderer (", binary_basename(TRUE),
+                 ") not found. It is a dev-only binary; build the embedder ",
+                 "with -DFLITR_BUILD_SPIKE=ON (see tools/run_spike.sh), or ",
+                 "use show()/run() for a live window instead.", call. = FALSE)
+        }
         stop("flitR embedder binary not found at ", bin, ". ",
              "Reinstall flitR with R CMD INSTALL.", call. = FALSE)
     }
@@ -114,8 +134,9 @@ engine_paths <- function() {
          assets = assets, icu = icu)
 }
 
-binary_basename <- function() {
-    if (.Platform$OS.type == "windows") "flitR_window.exe" else "flitR_window"
+binary_basename <- function(offline = FALSE) {
+    base <- if (offline) "flitR_spike" else "flitR_window"
+    if (.Platform$OS.type == "windows") paste0(base, ".exe") else base
 }
 
 find_first <- function(paths, kind = "file") {

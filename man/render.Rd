@@ -14,7 +14,13 @@ render(scene, output = tempfile(fileext = ".png"))
 The path to the rendered PNG, invisibly.
 }
 \description{
-Serializes the scene, hands it to the bundled C++ embedder, and returns
-the path to the resulting PNG. Phase 0 of flitR ships only this offline
-renderer; live windows arrive once the engine threading model lands.
+Serializes the scene and hands it to the offline render-to-PNG embedder
+(`flitR_spike`), returning the path to the resulting PNG. This is an
+offline, windowless path -- handy for tests and snapshots; for live UI
+use [show()] / [run()].
+`flitR_spike` is a **dev-only** binary: it links `libflutter_engine.so`
+directly rather than `dlopen`-ing it, so it is not part of the shipped
+package. Build it once by configuring the embedder with
+`-DFLITR_BUILD_SPIKE=ON` (see `tools/run_spike.sh`); `render()` then
+picks it up from `embedder/build/` (or `FLITR_SPIKE_BINARY`).
 }
