@@ -3,17 +3,19 @@
 \alias{scroll_view}
 \title{Scrollable viewport}
 \usage{
-scroll_view(id, x, y, w, h, scroll_y = 0, on_scroll = NULL, ..., bg = "#ffffff")
+scroll_view(id, x, y, w, h, ..., scroll_y = 0, on_scroll = NULL, bg = "#ffffff")
 }
 \arguments{
 \item{id}{stable string identifying this scroll zone}
 
-\item{scroll_y}{current vertical scroll offset in pixels (non-negative)}
+\item{...}{child ops or layouts, positioned from `(0, 0)`}
+
+\item{scroll_y}{current vertical scroll offset in pixels (non-negative);
+pass by name (it follows `...`)}
 
 \item{on_scroll}{called as `on_scroll(dx, dy)` for scroll events in zone.
-Typically increments the `scroll_y` state cell and clamps to content range.}
-
-\item{...}{child ops or layouts, positioned from `(0, 0)`}
+Typically increments the `scroll_y` state cell and clamps to content
+range; pass by name (it follows `...`).}
 
 \item{bg}{background color drawn before content}
 
