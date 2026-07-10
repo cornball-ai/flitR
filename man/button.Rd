@@ -3,7 +3,8 @@
 \alias{button}
 \title{Interactive button widget}
 \usage{
-button(id, x, y, w, h, label, on_click = NULL, bg = "#dddddd", color = "#000000")
+button(id, x, y, w, h, label, on_click = NULL, bg = "#dddddd",
+       color = "#000000", size = 14)
 }
 \arguments{
 \item{id}{stable string identifying this button}
@@ -11,6 +12,8 @@ button(id, x, y, w, h, label, on_click = NULL, bg = "#dddddd", color = "#000000"
 \item{label}{text shown inside the button}
 
 \item{on_click}{function called with no arguments on each click}
+
+\item{size}{font size of the label in logical pixels}
 
 \item{x,y}{top-left corner of the button rect}
 

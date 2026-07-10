@@ -4,7 +4,8 @@
 \title{Multi-line text input}
 \usage{
 textarea(id, x, y, w, rows = 4, value = "", on_change = NULL, placeholder = "",
-         bg = "#ffffff", color = "#222222", border = "#bbbbbb")
+         bg = "#ffffff", color = "#222222", border = "#bbbbbb", size = 14,
+         line_height = 1.6)
 }
 \arguments{
 \item{id}{stable string identifying this input}
@@ -18,6 +19,10 @@ textarea(id, x, y, w, rows = 4, value = "", on_change = NULL, placeholder = "",
 \item{on_change}{called with the new string after each edit}
 
 \item{placeholder}{text shown when `value == ""`}
+
+\item{size}{font size in logical pixels}
+
+\item{line_height}{line spacing as a multiple of `size`}
 
 \item{x,y}{top-left}
 

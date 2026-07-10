@@ -4,7 +4,8 @@
 \title{Select dropdown}
 \usage{
 select(id, x, y, w, h = 32, value = NULL, choices = character(0),
-       on_change = NULL, bg = "#FFFFFF", color = "#222222", border = "#888888")
+       on_change = NULL, bg = "#FFFFFF", color = "#222222", border = "#888888",
+       size = 14)
 }
 \arguments{
 \item{id}{widget id}
@@ -20,6 +21,8 @@ select(id, x, y, w, h = 32, value = NULL, choices = character(0),
 \item{color}{text color}
 
 \item{border}{border color}
+
+\item{size}{font size of the label and options in logical pixels}
 
 \item{x,y}{top-left corner in logical pixels}
 
