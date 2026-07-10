@@ -4,7 +4,8 @@
 \title{Numeric input}
 \usage{
 number(id, x, y, w, h = 32, value = NULL, min = NULL, max = NULL,
-       on_change = NULL, bg = "#ffffff", color = "#222222", border = "#bbbbbb")
+       on_change = NULL, bg = "#ffffff", color = "#222222", border = "#bbbbbb",
+       size = 14)
 }
 \arguments{
 \item{id}{stable string identifying this input}
@@ -12,6 +13,8 @@ number(id, x, y, w, h = 32, value = NULL, min = NULL, max = NULL,
 \item{value}{current numeric value (displayed as text)}
 
 \item{on_change}{called with the parsed numeric after each edit}
+
+\item{size}{font size in logical pixels}
 
 \item{x,y}{top-left}
 

@@ -46,7 +46,7 @@ ops <- flitR:::flatten_ops(list(textarea("t", 0, 0, w = 100, rows = 5,
     value = "", on_change = function(v) NULL)))
 hit <- Filter(function(o) identical(o$op, "hit"), ops)[[1L]]
 expect_true(isTRUE(hit$input$multiline))
-expect_equal(hit$h, 5 * 20 + 12)
+expect_equal(hit$h, 5 * (14 * 1.6) + 12) # rows * (size * line_height) + pad
 
 # caret sits on the last line when focused
 reset()
@@ -55,7 +55,8 @@ ops <- flitR:::flatten_ops(list(textarea("t2", 0, 0, w = 100, rows = 3,
     value = "ab\ncd", on_change = function(v) NULL)))
 rects <- Filter(function(o) identical(o$op, "rect"), ops)
 caret <- rects[[length(rects)]]
-expect_equal(caret$y, 6 + 1 * 20) # one newline -> second line
+# one newline -> second line; line_h = size(14) * line_height(1.6)
+expect_equal(caret$y, 6 + 1 * (14 * 1.6))
 
 # --- single-line input: Enter still blurs (regression) ---
 reset()
