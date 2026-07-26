@@ -50,16 +50,22 @@ button <- function(id, x, y, w, h, label, on_click = NULL, bg = "#dddddd",
 #' @param placeholder text shown when `value == ""`
 #' @param bg,color,border colors
 #' @param size font size in logical pixels
+#' @param mask logical; draw the value as bullets instead of
+#'   characters, for secrets. Display only: `value` and `on_change`
+#'   still carry the real string and editing behaves normally. Only
+#'   the masked text reaches the renderer, so the secret never leaves
+#'   R.
 #'
 #' @return A list of draw ops including a hit record.
 #' @export
 input <- function(id, x, y, w, h, value = "", on_change = NULL,
                   placeholder = "", bg = "#ffffff", color = "#222222",
-                  border = "#bbbbbb", size = 14) {
+                  border = "#bbbbbb", size = 14, mask = FALSE) {
     id <- as.character(id)[1L]
     is_focused <- identical(.flitR_env$focused_input, id)
+    display <- mask_text(value, mask)
     if (nchar(value) > 0) {
-        shown <- value
+        shown <- display
     } else {
         shown <- placeholder
     }
@@ -75,11 +81,14 @@ input <- function(id, x, y, w, h, value = "", on_change = NULL,
                 text(x + 8, y + (h - size) / 2, shown, size = size, color = shown_color)
     )
     if (is_focused) {
-        m <- text_measurement(list(text = value, size = size))
+        # Measure what is drawn, not what is held. A bullet is a
+        # different width from the character it hides, so measuring
+        # the real value would park the caret in the wrong place.
+        m <- text_measurement(list(text = display, size = size))
         if (!is.null(m)) {
             cursor_dx <- m$width
         } else {
-            cursor_dx <- nchar(value) * size * 0.55
+            cursor_dx <- nchar(display) * size * 0.55
         }
         out[[length(out) + 1L]] <- rect(x + 8 + cursor_dx, y + 6, 1.5,
                                         h - 12, color)

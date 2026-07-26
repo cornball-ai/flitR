@@ -4,7 +4,8 @@
 \title{Single-line text input}
 \usage{
 input(id, x, y, w, h, value = "", on_change = NULL, placeholder = "",
-      bg = "#ffffff", color = "#222222", border = "#bbbbbb", size = 14)
+      bg = "#ffffff", color = "#222222", border = "#bbbbbb", size = 14,
+      mask = FALSE)
 }
 \arguments{
 \item{id}{stable string identifying this input}
@@ -17,6 +18,12 @@ delete, etc.)}
 \item{placeholder}{text shown when `value == ""`}
 
 \item{size}{font size in logical pixels}
+
+\item{mask}{logical; draw the value as bullets instead of
+characters, for secrets. Display only: `value` and `on_change`
+still carry the real string and editing behaves normally. Only
+the masked text reaches the renderer, so the secret never leaves
+R.}
 
 \item{x,y}{top-left}
 
